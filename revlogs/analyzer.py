@@ -1,5 +1,6 @@
 """Reglas de búsqueda configurables y acumulación acotada de evidencias."""
 
+import codecs
 import hashlib
 import json
 import logging
@@ -128,23 +129,32 @@ class LogAnalyzer:
                 self.limits.max_issues,
             )
 
+        def consume_raw(data: bytes) -> None:
+            assert self.checkpoints is not None and source is not None
+            self.checkpoints.consume(source, data)
+
         budget = budget if budget is not None else ScanBudget(self.limits)
         offset, start_line = 0, 0
-        if self.checkpoints is not None and source is not None:
-            if self.read_options.encoding not in {"auto", "utf-8", "latin-1", "ascii"}:
-                raise ValueError("Incremental admite UTF-8, latin-1 y ASCII")
-            prefix = source.stream.read(4)
-            source.stream.seek(0)
-            if prefix.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
-                raise ValueError("Incremental no admite UTF-16/32")
-            offset, start_line = self.checkpoints.start(source)
         try:
+            if self.checkpoints is not None and source is not None:
+                if self.read_options.encoding != "auto" and codecs.lookup(
+                    self.read_options.encoding
+                ).name not in {"utf-8", "iso8859-1", "ascii"}:
+                    raise ValueError("Incremental admite UTF-8, latin-1 y ASCII")
+                prefix = source.stream.read(4)
+                source.stream.seek(0)
+                if prefix.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
+                    raise ValueError("Incremental no admite UTF-16/32")
+                offset, start_line = self.checkpoints.start(source, budget=budget)
             for number, line, fallback in read_lines(
                 source if source is not None else path,
                 budget=budget,
                 offset=offset,
                 start_line=start_line,
                 complete_lines_only=self.checkpoints is not None,
+                on_raw_line=consume_raw
+                if self.checkpoints is not None and source is not None
+                else None,
                 options=self.read_options,
                 on_decode_issue=on_decode_issue,
                 on_encoding=on_encoding,
@@ -184,8 +194,11 @@ class LogAnalyzer:
                 and self.checkpoints is not None
                 and source is not None
             ):
-                self.checkpoints.record(source, start_line + file_result.lines_read)
+                self.checkpoints.record(
+                    source, start_line + file_result.lines_read, budget=budget
+                )
         except OSError as exc:
+            file_result.complete = False
             limited = isinstance(exc, ResourceLimitError)
             if isinstance(exc, ResourceLimitError) and exc.stop_scan:
                 budget.stopped = True

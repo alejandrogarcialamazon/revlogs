@@ -1,5 +1,8 @@
 # Operación y distribución
 
+> Referencia histórica de 1.1.0. Para 1.2.0, consultar la
+> [guía consolidada](GUIA-CONSOLIDADA.md), incluido el reinicio explícito de estados v1.
+
 Instalar en un entorno virtual con permisos de lectura limitados a los logs que
 se necesitan. No es necesario ejecutar revlogs como root. Salidas: 0 análisis
 correcto; 1 umbral --fail-on alcanzado; 2 error operativo; 130 interrupción.

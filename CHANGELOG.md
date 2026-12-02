@@ -1,5 +1,15 @@
 # Cambios
 
+## 1.2.0 — 01/12/2026
+
+- Mejora 16: checkpoints v2 con hash completo, validación estricta, apertura segura,
+  administración show/reset/prune y migración explícita desde v1.
+- Mejora 17: --version, --check-config, --show-config sin exponer valores sensibles,
+  exclusión del TOML activo y documentación consolidada sin restricciones obsoletas.
+- E/S de verificación incremental sujeta a los presupuestos globales de lectura.
+- La CLI instalada se prueba con diagnósticos, versión y deltas incrementales v2.
+
+
 ## Mejoras 11 y 12 — 2026-11-13
 
 - Configuración TOML validada con precedencia CLI, rutas relativas y compatibilidad Python3.10.
@@ -47,8 +57,8 @@
 - Licencia MIT, metadatos de distribución y documentación de publicación.
 - Publicación diferida de commits explícitos, con validación y comprobantes.
 
-Esta es una versión inicial. Los filtros para evitar reprocesar reportes previos,
-los parsers estructurados y las demás mejoras del informe siguen pendientes.
+Nota histórica de 1.0.0: las mejoras posteriores incorporaron filtros, parsers y
+las funciones detalladas en las entradas siguientes.
 
 ## 1.1.0 — 13/11/2026
 

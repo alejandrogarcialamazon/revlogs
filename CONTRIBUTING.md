@@ -19,3 +19,7 @@ Agregar pruebas funcionales de regresión para cambios de comportamiento y un
 archivo docs/MEJORA-NN-*.md. Mantener los límites de recursos y apertura segura.
 Nuevos formatos de salida implementan ReportRenderer; patrones se agregan mediante
 configuración, sin introducir dependencias de ejecución.
+
+La referencia operativa vigente es [la guía consolidada](docs/GUIA-CONSOLIDADA.md).
+Validar también la migración de checkpoints y los diagnósticos cuando se cambie
+la configuración o el lector; nunca usar datos operativos como fixtures.

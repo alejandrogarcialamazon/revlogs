@@ -131,9 +131,97 @@ def verify(directory: Path) -> None:
         if int(metrics["errors"]) != 2:
             raise RuntimeError("CSV instalado inconsistente")
         subprocess.run(
+            [
+                str(python),
+                "-c",
+                "from importlib.metadata import version; from revlogs import __version__; assert version('revlogs') == __version__",
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        version = subprocess.run(
+            [str(cli), "--version"],
+            cwd=root,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=15,
+        )
+        if not version.stdout.startswith("revlogs "):
+            raise RuntimeError("El wheel no informa su versión")
+        subprocess.run(
+            [str(cli), "--config", str(configuration), "--check-config"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        visible = subprocess.run(
+            [str(cli), "--show-config", "--redact-literal", "SYNTHETIC_PRIVATE_VALUE"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if "SYNTHETIC_PRIVATE_VALUE" in visible.stdout + visible.stderr:
+            raise RuntimeError("El diagnóstico instalado expone literales")
+        checkpoint = root / "checkpoint.json"
+        incremental_log = root / "incremental.log"
+        incremental_log.write_text("ERROR first\n", encoding="utf-8")
+        for index, expected in enumerate((1, 0, 1)):
+            if index == 2:
+                with incremental_log.open("a", encoding="utf-8") as stream:
+                    stream.write("ERROR next\n")
+            target = root / f"incremental-{index}.json"
+            subprocess.run(
+                [
+                    str(cli),
+                    str(incremental_log),
+                    "--state",
+                    str(checkpoint),
+                    "--report-format",
+                    "json",
+                    "-o",
+                    str(target),
+                ],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+            counts = json.loads(target.read_text(encoding="utf-8"))["metadata"][
+                "summary"
+            ]
+            if counts["errors"] != expected:
+                raise RuntimeError("El wheel incremental repite u omite eventos")
+        shown = subprocess.run(
+            [str(cli), "--state", str(checkpoint), "--state-action", "show"],
+            cwd=root,
+            check=True,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        if json.loads(shown.stdout)["version"] != 2:
+            raise RuntimeError("Checkpoint instalado incompatible")
+        subprocess.run(
+            [str(cli), "--state", str(checkpoint), "--state-action", "reset"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        if json.loads(checkpoint.read_text(encoding="utf-8"))["files"]:
+            raise RuntimeError("Reset instalado no vació el checkpoint")
+        subprocess.run(
             [str(python), "-m", "pip", "check"], cwd=root, check=True, timeout=30
         )
-    print("Wheel instalado: CLI, conteos, reportes repetidos y dependencias OK")
+    print(
+        "Wheel instalado: CLI, diagnósticos, incremental v2, reportes y dependencias OK"
+    )
 
 
 def main() -> None:

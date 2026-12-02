@@ -1,5 +1,8 @@
 # Mejora 15: distribución y documentación de revlogs 1.1.0
 
+> Referencia histórica de 1.1.0. Para 1.2.0, consultar la
+> [guía consolidada](GUIA-CONSOLIDADA.md), incluido el reinicio explícito de estados v1.
+
 Fecha: 13/11/2026. Publicación solicitada: 20:58 Buenos Aires.
 
 Versión 1.1.0 con ejemplos exclusivamente sintéticos, guía de contribución,

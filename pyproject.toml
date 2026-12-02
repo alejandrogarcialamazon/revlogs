@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "revlogs"
-version = "1.1.0"
-description = "Analizador de errores y advertencias en logs con reportes Markdown"
+dynamic = ["version"]
+description = "Analizador de logs con reportes Markdown, JSON y CSV"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -44,3 +44,6 @@ ignore_errors = true
 
 [tool.setuptools.package-data]
 "revlogs._vendor.tomli" = ["LICENSE"]
+
+[tool.setuptools.dynamic]
+version = {attr = "revlogs.__version__"}

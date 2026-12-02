@@ -204,6 +204,7 @@ def read_lines(
     offset: int = 0,
     start_line: int = 0,
     complete_lines_only: bool = False,
+    on_raw_line: Callable[[bytes], None] | None = None,
     budget: ScanBudget | None = None,
     options: ReadOptions | None = None,
     on_decode_issue: Callable[[int], None] | None = None,
@@ -222,6 +223,10 @@ def read_lines(
             with content_source(source, options, budget.limits) as content:
                 yield from read_lines(
                     content,
+                    offset=offset,
+                    start_line=start_line,
+                    complete_lines_only=complete_lines_only,
+                    on_raw_line=on_raw_line,
                     budget=budget,
                     options=options,
                     on_decode_issue=on_decode_issue,
@@ -256,9 +261,6 @@ def read_lines(
             ) from exc
         if not raw:
             return
-        if complete_lines_only and not raw.endswith(newline):
-            path.stream.seek(-len(raw), 1)
-            return
         number += 1
         file_bytes += len(raw)
         budget.bytes_read += len(raw)
@@ -268,6 +270,11 @@ def read_lines(
             raise ResourceLimitError("Límite de bytes por archivo alcanzado")
         if len(raw) > limits.max_line_bytes:
             raise ResourceLimitError(f"Línea {number}: supera el límite de bytes")
+        if complete_lines_only and not raw.endswith(newline):
+            path.stream.seek(-len(raw), 1)
+            return
+        if on_raw_line is not None:
+            on_raw_line(raw)
         fallback = False
         try:
             text = raw.decode(encoding)

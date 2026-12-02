@@ -1,7 +1,10 @@
 """Interfaz de línea de comandos y códigos de salida para automatización."""
 
 import argparse
+import codecs
+import json
 import logging
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -9,12 +12,14 @@ from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
+from . import __version__
 from .analyzer import (
     DEFAULT_ERROR_PATTERNS,
     DEFAULT_WARNING_PATTERNS,
     LogAnalyzer,
 )
 from .configuration import load_config
+from .diagnostics import effective_configuration
 from .exports import RENDERERS
 from .incremental import Checkpoints
 from .input_formats import ReadOptions
@@ -42,7 +47,24 @@ def _positive(value: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Analiza logs de texto y genera un reporte Markdown."
+        description="Analiza logs de texto/JSONL/syslog y genera reportes Markdown/JSON/CSV."
+    )
+    parser.add_argument("--version", action="version", version=f"revlogs {__version__}")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--check-config",
+        action="store_true",
+        help="Valida opciones sin leer logs ni escribir reportes",
+    )
+    modes.add_argument(
+        "--show-config",
+        action="store_true",
+        help="Muestra configuración efectiva con valores sensibles ocultos",
+    )
+    modes.add_argument(
+        "--state-action",
+        choices=("show", "reset", "prune"),
+        help="Administra --state sin analizar logs",
     )
     parser.add_argument(
         "--redact", action=argparse.BooleanOptionalAction, default=False
@@ -90,7 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Permitir explícitamente el análisis de reportes de revlogs",
     )
-    parser.add_argument("-o", "--output", type=Path, help="Reporte .md de destino")
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="Reporte de destino (.md, .json o .csv según --report-format)",
+    )
     parser.add_argument(
         "--max-details",
         type=_nonnegative,
@@ -175,14 +202,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if "--help" in arguments or "-h" in arguments:
+    if any(flag in arguments for flag in ("--help", "-h", "--version")):
         parser.parse_args(arguments)
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--config", type=Path)
     config_args, _ = pre.parse_known_args(arguments)
     try:
         configured = load_config(config_args.config) if config_args.config else {}
-    except (OSError, ValueError) as exc:
+    except OSError:
+        parser.error("No se pudo leer el archivo de configuración")
+    except (ValueError, RuntimeError) as exc:
         parser.error(f"No se pudo cargar la configuración: {exc}")
     defaults = vars(parser.parse_args([]))
     explicit_parser = build_parser()
@@ -190,6 +219,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         action.default = argparse.SUPPRESS
     explicit = vars(explicit_parser.parse_args(arguments))
     args = argparse.Namespace(**(defaults | configured | explicit))
+    if args.state_action is not None:
+        if args.state is None:
+            parser.error("--state-action requiere --state")
+        try:
+            with Checkpoints(
+                args.state,
+                reset=args.state_action == "reset",
+                create=args.state_action == "reset",
+            ) as managed_state:
+                if args.state_action == "show":
+                    print(
+                        json.dumps(
+                            managed_state.inspect(), ensure_ascii=True, sort_keys=True
+                        )
+                    )
+                elif args.state_action == "reset":
+                    managed_state.save()
+                    print(
+                        "Estado reiniciado a v2; el próximo análisis comenzará desde el inicio"
+                    )
+                else:
+                    removed = managed_state.prune()
+                    managed_state.save()
+                    print(f"Checkpoints eliminados: {removed}")
+        except (OSError, ValueError, RuntimeError):
+            LOGGER.error(
+                "No se pudo administrar el estado; revise permisos, esquema y lock"
+            )
+            return 2
+        return 0
     if args.format in ("json", "syslog") and any(
         (
             args.error_pattern,
@@ -201,31 +260,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("Patrones y literales solo se aplican a --format text o auto")
     if any(not pattern.strip() for pattern in (*args.include, *args.exclude)):
         parser.error("Los patrones de inclusión/exclusión no pueden estar vacíos")
-    logging.basicConfig(
-        level=logging.INFO if args.verbose else logging.WARNING,
-        format="%(levelname)s: %(message)s",
-    )
-    suffixes = {"markdown": ".md", "json": ".json", "csv": ".csv"}
-    output = args.output or Path("reports") / (
-        f"revlogs_{datetime.now().astimezone():%Y%m%d_%H%M%S_%f}{suffixes[args.report_format]}"
-    )
-    requested = [(output, args.report_format)]
-    if args.json_output is not None:
-        requested.append((args.json_output, "json"))
-    if args.csv_output is not None:
-        requested.append((args.csv_output, "csv"))
-    outputs = [(path.expanduser().absolute(), kind) for path, kind in requested]
     try:
-        if len({path.resolve() for path, _ in outputs}) != len(outputs):
-            parser.error("Los destinos de reportes deben ser diferentes")
-        for path, kind in outputs:
-            if path.suffix.lower() != suffixes[kind]:
-                parser.error(f"Extensión de salida incompatible con {kind}")
-            if path.exists() or path.is_symlink():
-                parser.error(f"El destino ya existe: {path}")
-    except (OSError, RuntimeError) as exc:
-        parser.error(f"Destino de reporte inválido: {exc}")
-    try:
+        if args.state is not None and (
+            args.compression == "gzip"
+            or (
+                args.encoding != "auto"
+                and codecs.lookup(args.encoding).name
+                not in {"utf-8", "iso8859-1", "ascii"}
+            )
+        ):
+            raise ValueError(
+                "Incremental requiere archivos sin comprimir y UTF-8/latin-1/ASCII"
+            )
         analyzer = LogAnalyzer(
             error_patterns=(*DEFAULT_ERROR_PATTERNS, *args.error_pattern),
             warning_patterns=(*DEFAULT_WARNING_PATTERNS, *args.warning_pattern),
@@ -250,8 +296,66 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
             ),
         )
-    except (re.error, ValueError) as exc:
+    except re.error:
+        parser.error("Patrón regular inválido")
+    except LookupError:
+        parser.error("Codificación desconocida")
+    except ValueError as exc:
         parser.error(f"Patrones o límites inválidos: {exc}")
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING,
+        format="%(levelname)s: %(message)s",
+    )
+    suffixes = {"markdown": ".md", "json": ".json", "csv": ".csv"}
+    output = args.output or Path("reports") / (
+        f"revlogs_{datetime.now().astimezone():%Y%m%d_%H%M%S_%f}{suffixes[args.report_format]}"
+    )
+    requested = [(output, args.report_format)]
+    if args.json_output is not None:
+        requested.append((args.json_output, "json"))
+    if args.csv_output is not None:
+        requested.append((args.csv_output, "csv"))
+    try:
+        outputs = [
+            (Path(os.path.abspath(path.expanduser())), kind) for path, kind in requested
+        ]
+    except (OSError, RuntimeError):
+        parser.error("Destino de reporte inválido")
+    try:
+        if len({str(path) for path, _ in outputs}) != len(outputs):
+            parser.error("Los destinos de reportes deben ser diferentes")
+        if args.state is not None and any(
+            str(path) == os.path.abspath(args.state.expanduser()) for path, _ in outputs
+        ):
+            parser.error("El estado no puede ser un reporte")
+        for path, kind in outputs:
+            if path.suffix.lower() != suffixes[kind]:
+                parser.error(f"Extensión de salida incompatible con {kind}")
+    except (OSError, RuntimeError):
+        parser.error("Destino de reporte inválido")
+    if args.check_config or args.show_config:
+        if args.show_config:
+            print(
+                json.dumps(
+                    effective_configuration(args),
+                    ensure_ascii=True,
+                    sort_keys=True,
+                    indent=2,
+                )
+            )
+        else:
+            print("Configuración válida; no se leyeron logs ni se escribieron reportes")
+        return 0
+    try:
+        if len({path.resolve() for path, _ in outputs}) != len(outputs):
+            parser.error("Los destinos de reportes deben ser diferentes")
+        for path, kind in outputs:
+            if path.suffix.lower() != suffixes[kind]:
+                parser.error(f"Extensión de salida incompatible con {kind}")
+            if path.exists() or path.is_symlink():
+                parser.error(f"El destino ya existe: {path}")
+    except (OSError, RuntimeError) as exc:
+        parser.error(f"Destino de reporte inválido: {exc}")
     try:
         with ExitStack() as stack:
             state = stack.enter_context(Checkpoints(args.state)) if args.state else None
@@ -264,6 +368,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.paths or DEFAULT_PATHS,
                 recursive=args.recursive,
                 excluded=tuple(path for path, _ in outputs)
+                + ((args.config,) if args.config is not None else ())
                 + ((state.path, state.lock_path) if state is not None else ()),
                 include_patterns=args.include,
                 exclude_patterns=args.exclude,

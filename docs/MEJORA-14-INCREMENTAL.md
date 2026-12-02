@@ -1,5 +1,8 @@
 # Mejora 14: análisis incremental con checkpoints
 
+> Referencia histórica de 1.1.0. Para 1.2.0, consultar la
+> [guía consolidada](GUIA-CONSOLIDADA.md), incluido el reinicio explícito de estados v1.
+
 Fecha: 13/11/2026. Horario solicitado: 20:52 Buenos Aires (junto con mejora 13).
 
 `--state /ruta/privada/checkpoint.json` guarda identidad dispositivo/inodo, posición
