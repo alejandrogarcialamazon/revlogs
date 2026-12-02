@@ -5,6 +5,11 @@ import argparse
 from .reader import DEFAULT_PATHS
 
 _VISIBLE_STRINGS = {
+    "multiline",
+    "undated",
+    "timezone",
+    "since",
+    "until",
     "report_format",
     "format",
     "numeric_levels",
@@ -21,8 +26,10 @@ def effective_configuration(args: argparse.Namespace) -> dict[str, object]:
     for name, value in sorted(vars(args).items()):
         if name in _CONTROL:
             continue
-        if name == "level_field" and value is None:
+        if name == "level_field" and not value:
             value = ["level", "severity", "log.level"]
+        if name == "timestamp_field" and not value:
+            value = ["timestamp", "@timestamp", "time", "ts"]
         if name == "paths":
             result[name] = {
                 "count": len(value or DEFAULT_PATHS),

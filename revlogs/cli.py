@@ -71,6 +71,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--redact-literal", action="append", default=[])
     parser.add_argument("--state", type=Path, help="Checkpoint incremental privado")
+    parser.add_argument("--multiline", choices=("none", "auto"), default="none")
+    parser.add_argument("--max-event-lines", type=_positive, default=200)
+    parser.add_argument("--max-event-chars", type=_positive, default=1024 * 1024)
+    parser.add_argument("--since", help="Inicio ISO8601 inclusivo")
+    parser.add_argument("--until", help="Fin ISO8601 exclusivo")
+    parser.add_argument(
+        "--timezone", default="UTC", help="Zona IANA para fechas sin offset"
+    )
+    parser.add_argument(
+        "--undated", choices=("include", "exclude", "error"), default="error"
+    )
+    parser.add_argument("--timestamp-field", action="append", default=None)
+    parser.add_argument("--syslog-year", type=_positive)
+    parser.add_argument(
+        "--group-similar", action=argparse.BooleanOptionalAction, default=False
+    )
+    parser.add_argument("--max-groups", type=_positive, default=1000)
+    parser.add_argument("--max-group-examples", type=_nonnegative, default=3)
     parser.add_argument("--config", type=Path, help="Archivo TOML explícito")
     parser.add_argument(
         "--report-format", choices=("markdown", "json", "csv"), default="markdown"
@@ -272,9 +290,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError(
                 "Incremental requiere archivos sin comprimir y UTF-8/latin-1/ASCII"
             )
+        if args.state is not None and args.multiline != "none":
+            raise ValueError("Multilínea no se combina con --state")
         analyzer = LogAnalyzer(
             error_patterns=(*DEFAULT_ERROR_PATTERNS, *args.error_pattern),
             warning_patterns=(*DEFAULT_WARNING_PATTERNS, *args.warning_pattern),
+            multiline=args.multiline,
+            max_event_lines=args.max_event_lines,
+            max_event_chars=args.max_event_chars,
+            since=args.since,
+            until=args.until,
+            timezone=args.timezone,
+            undated=args.undated,
+            timestamp_fields=args.timestamp_field
+            or ("timestamp", "@timestamp", "time", "ts"),
+            syslog_year=args.syslog_year,
+            group_similar=args.group_similar,
+            max_groups=args.max_groups,
+            max_group_examples=args.max_group_examples,
             redact=args.redact,
             redact_literals=args.redact_literal,
             max_details=args.max_details,

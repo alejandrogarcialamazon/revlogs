@@ -1,0 +1,14 @@
+schema_version = 1
+[revlogs]
+paths = ["events.log"]
+multiline = "auto"
+max_event_lines = 200
+max_event_chars = 1048576
+since = "2026-12-01T00:00:00Z"
+until = "2026-12-02T00:00:00Z"
+timezone = "UTC"
+undated = "error"
+group_similar = true
+max_groups = 1000
+max_group_examples = 3
+redact = true

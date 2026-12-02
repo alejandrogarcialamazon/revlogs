@@ -1,7 +1,7 @@
 # revlogs
 
 Analizador de errores y advertencias para **Linux y Python >=3.10**, sin
-bibliotecas externas de ejecución. Versión **1.2.0**. Lee texto, JSONL y syslog
+bibliotecas externas de ejecución. Versión **1.3.0**. Lee texto, JSONL y syslog
 con PRI; admite gzip y codificaciones UTF-8/latin-1, entre otras. Genera
 reportes Markdown, JSON y CSV sin modificar los logs.
 
@@ -33,6 +33,24 @@ python3 -m revlogs --config examples/revlogs.toml --show-config
 o checkpoints. `--show-config` muestra las opciones efectivas y oculta rutas,
 patrones, campos y literales. La precedencia es CLI > TOML > predeterminados.
 Ninguno de esos diagnósticos comprueba accesibilidad de entradas o destinos.
+
+## Eventos, fechas y grupos
+
+```bash
+python3 -m revlogs --config examples/events.toml -o eventos.md \
+  --json-output eventos.json --csv-output eventos.csv
+```
+
+El ejemplo es sintético. `--multiline auto` reúne trazas Python/Java y muestra su
+rango de líneas; `--since`/`--until` seleccionan un intervalo con inicio incluido y
+fin excluido; `--group-similar` resume patrones repetidos con frecuencia, fechas y
+ejemplos. Las tres funciones son optativas y tienen límites explícitos. Consultar
+[mejora 18](docs/MEJORA-18-MULTILINEA.md),
+[19](docs/MEJORA-19-FILTRO-TEMPORAL.md) y [20](docs/MEJORA-20-AGRUPACION.md).
+
+Fechas sin offset usan `--timezone UTC` por defecto. Con filtro, eventos sin fecha
+fallan salvo `--undated include|exclude`; fechas inválidas se informan. Multilínea
+requiere archivos estables y no se combina con `--state` ni `--format json`.
 
 ## Análisis incremental
 
@@ -66,6 +84,6 @@ python3 -m unittest discover -s tests -v
 
 La CI comprueba Python 3.10–3.14, Ruff, mypy, construcción y CLI instalada en un
 entorno limpio. Cada mejora tiene su documento `docs/MEJORA-NN-*.md`.
-Las mejoras [16](docs/MEJORA-16-CHECKPOINTS.md) y
-[17](docs/MEJORA-17-DIAGNOSTICO.md) se describen junto con los procedimientos vigentes
+Las mejoras [16](docs/MEJORA-16-CHECKPOINTS.md)–[20](docs/MEJORA-20-AGRUPACION.md)
+se describen junto con los procedimientos vigentes
 en la [guía consolidada](docs/GUIA-CONSOLIDADA.md). Licencia MIT.

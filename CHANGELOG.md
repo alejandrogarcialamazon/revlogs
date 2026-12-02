@@ -1,5 +1,18 @@
 # Cambios
 
+## 1.3.0 — 01/12/2026
+
+- Mejora 18: eventos multilínea Python/Java, rangos, conteos de eventos y errores
+  inferidos, streaming y límites de tamaño/cantidad de líneas.
+- Mejora 19: ventanas [since,until), zona IANA, timestamp JSON configurable,
+  syslog con año explícito y políticas de eventos sin fecha.
+- Mejora 20: grupos conservadores, frecuencia, extremos UTC y ejemplos acotados,
+  con redacción previa, sin alterar las detecciones globales.
+- Extensiones aditivas de JSON/CSV y guía consolidada actualizada con ejemplos.
+- Multilínea optativa incompatible con --state; filtros/grupos incrementales
+  requieren firma propia. Estados v2 de 1.2.0 compatibles sin funciones nuevas.
+
+
 ## 1.2.0 — 01/12/2026
 
 - Mejora 16: checkpoints v2 con hash completo, validación estricta, apertura segura,

@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
 
+from .grouping import ranked_groups
 from .models import REPORT_MARKER, ScanResult, Severity
 
 
@@ -27,9 +28,16 @@ def _safe(value: str) -> str:
     return value
 
 
+def _event_text(text: str) -> str:
+    return "<br>".join(_safe(line) for line in text.split("\n"))
+
+
 def console_summary(result: ScanResult) -> str:
     rows = [
         "RESUMEN DE LOGS",
+        f"Errores inferidos por trazas: {sum(f.inferred_errors for f in result.files)}",
+        f"Eventos leídos: {sum(f.events_read for f in result.files)} | Seleccionados: {sum(f.events_selected for f in result.files)} | Filtrados: {sum(f.events_filtered for f in result.files)}",
+        f"Eventos ERROR: {sum(f.categories[Severity.ERROR].events for f in result.files)} | Eventos WARNING: {sum(f.categories[Severity.WARNING].events for f in result.files)} | Grupos: {len(result.groups)} | Eventos/categoría sin agrupar: {result.ungrouped_events}",
         f"Líneas estructuradas: {sum(f.structured_lines for f in result.files)} | Texto: {sum(f.text_lines for f in result.files)} | Fallos de parseo: {sum(f.parse_errors for f in result.files)}",
         f"Bytes leídos: {result.bytes_read} | Incidencias sin detalle: {result.issues_omitted} | Muestras limitadas globalmente: {result.details_limited}",
         (
@@ -51,6 +59,12 @@ def console_summary(result: ScanResult) -> str:
             f"{item.categories[Severity.WARNING].occurrences:8d}  "
             f"{item.lines_read:6d}  {state:9s}  {str(item.path)!a}"
         )
+    if result.groups:
+        rows.append("GRUPOS MÁS FRECUENTES (máximo 5)")
+        for group in ranked_groups(result)[:5]:
+            rows.append(
+                f"{group.severity.value} | eventos={group.events} | ocurrencias={group.occurrences} | {group.pattern!a}"
+            )
     return "\n".join(rows)
 
 
@@ -62,6 +76,16 @@ class MarkdownRenderer:
         if result.finished_at is not None:
             yield f"Fin: {result.finished_at.isoformat(timespec='seconds')}\n\n"
         yield "## Resumen ejecutivo\n\n"
+        yield f"Errores inferidos por trazas: {sum(f.inferred_errors for f in result.files)}.\n\n"
+        yield f"Eventos leídos: {sum(f.events_read for f in result.files)}; seleccionados: {sum(f.events_selected for f in result.files)}; filtrados: {sum(f.events_filtered for f in result.files)}; sin fecha: {sum(f.events_undated for f in result.files)}; fecha inválida: {sum(f.events_invalid_time for f in result.files)}.\n\n"
+        yield f"Modo multilínea: {_safe(str(result.analysis.get('multiline', 'none')))}.\n\n"
+        time_options = result.analysis.get("time_filter")
+        if isinstance(time_options, dict) and (
+            time_options.get("since") or time_options.get("until")
+        ):
+            yield f"Ventana: desde {_safe(str(time_options.get('since') or 'sin límite'))} incluido; hasta {_safe(str(time_options.get('until') or 'sin límite'))} excluido. Zona para fechas locales: {_safe(str(time_options.get('timezone')))}; eventos sin fecha: {_safe(str(time_options.get('undated')))}.\n\n"
+        else:
+            yield "Filtro temporal desactivado.\n\n"
         yield f"Líneas estructuradas: {sum(f.structured_lines for f in result.files)}; texto: {sum(f.text_lines for f in result.files)}; fallos de parseo: {sum(f.parse_errors for f in result.files)}.\n\n"
         yield f"Bytes leídos: {result.bytes_read}; incidencias sin detalle: {result.issues_omitted}; muestras limitadas globalmente: {result.details_limited}.\n\n"
         yield f"Estado operativo: **{'fallido' if result.operational_failed else 'completo'}**; modo estricto: {result.strict}.\n\n"
@@ -73,8 +97,8 @@ class MarkdownRenderer:
         yield f"| Incidencias de lectura/rutas | {len(result.issues)} |\n"
         yield (
             "\nLos totales cuentan coincidencias no superpuestas por categoría, "
-            "sin distinguir mayúsculas. Una línea puede aportar varias "
-            "coincidencias y pertenecer a ambas categorías. Las evidencias son "
+            "sin distinguir mayúsculas. Un evento puede aportar varias "
+            "coincidencias y pertenecer a ambas categorías. Sin multilínea cada línea es un evento; las trazas reconocidas pueden inferir un ERROR. Las evidencias son "
             "muestras limitadas; los contadores incluyen todas las coincidencias "
             "de las líneas clasificadas correctamente. Los archivos parciales pueden "
             "incluir líneas leídas sin clasificar.\n\n"
@@ -107,18 +131,30 @@ class MarkdownRenderer:
                 yield f"### {_safe(str(item.path))}\n\n"
                 yield (
                     f"Coincidencias: **{category.occurrences}**; "
-                    f"líneas afectadas: **{category.matching_lines}**.\n\n"
+                    f"eventos afectados: **{category.events}**.\n\n"
                 )
                 for evidence in category.evidence:
                     yield (
-                        f"- Línea {evidence.line_number} "
+                        f"- Líneas {evidence.line_number}–{evidence.end_line_number or evidence.line_number} "
                         f"({evidence.occurrences} coincidencias): "
-                        f"{_safe(evidence.text)}\n"
+                        f"{_event_text(evidence.text)}\n"
                     )
                 omitted = category.matching_lines - len(category.evidence)
                 if omitted:
-                    yield f"\nOtras {omitted} líneas con coincidencias sin detalle.\n"
+                    if result.analysis.get("multiline", "none") == "none":
+                        yield f"\nOtras {omitted} líneas con coincidencias sin detalle.\n"
+                    else:
+                        yield f"\nOtros {omitted} eventos con coincidencias sin detalle.\n"
                 yield "\n"
+        yield "## Grupos de eventos similares\n\n"
+        yield f"Grupos: {len(result.groups)}; eventos/categoría sin agrupar por límite: {result.ungrouped_events}. La normalización es heurística y no identifica causas.\n\n"
+        for group in ranked_groups(result):
+            yield f"### {_safe(group.severity.value)} — {group.group_id[:12]}\n\n"
+            yield f"Patrón: {_safe(group.pattern)}\n\n"
+            yield f"Eventos: {group.events}; ocurrencias: {group.occurrences}; primera aparición: {group.first_seen.isoformat() if group.first_seen else 'sin fecha'}; última: {group.last_seen.isoformat() if group.last_seen else 'sin fecha'}.\n\n"
+            for example in group.examples:
+                yield f"- {_safe(str(example.path))}, líneas {example.line_number}–{example.end_line_number}: {_event_text(example.text)}\n"
+            yield "\n"
         yield "## Incidencias de lectura y rutas\n\n"
         if not result.issues:
             yield "Sin incidencias.\n"

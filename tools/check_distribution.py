@@ -216,11 +216,70 @@ def verify(directory: Path) -> None:
         )
         if json.loads(checkpoint.read_text(encoding="utf-8"))["files"]:
             raise RuntimeError("Reset instalado no vació el checkpoint")
+        pipeline = root / "events.log"
+        pipeline.write_text(
+            "2026-12-01T10:00:00Z ERROR request_id=alpha token=SYNTHETIC_PRIVATE failed\n"
+            'Traceback (most recent call last):\n  File "synthetic.py", line 1\nValueError: synthetic\n'
+            "2026-12-01T10:05:00Z ERROR request_id=beta token=SYNTHETIC_OTHER failed\n"
+            'Traceback (most recent call last):\n  File "synthetic.py", line 1\nValueError: synthetic\n'
+            "2026-12-02T00:00:00Z ERROR excluded\n",
+            encoding="utf-8",
+        )
+        pipeline_json, pipeline_csv = root / "events.json", root / "events.csv"
+        subprocess.run(
+            [
+                str(cli),
+                str(pipeline),
+                "--multiline",
+                "auto",
+                "--since",
+                "2026-12-01",
+                "--until",
+                "2026-12-02",
+                "--group-similar",
+                "--redact",
+                "--report-format",
+                "json",
+                "-o",
+                str(pipeline_json),
+                "--csv-output",
+                str(pipeline_csv),
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        exported = json.loads(pipeline_json.read_text(encoding="utf-8"))
+        metrics = exported["metadata"]["summary"]
+        if (
+            metrics["errors"] != 2
+            or metrics["error_events"] != 2
+            or metrics["events_filtered"] != 1
+        ):
+            raise RuntimeError("Multilínea/filtro instalado inconsistente")
+        if len(exported["groups"]) != 1 or exported["groups"][0]["events"] != 2:
+            raise RuntimeError("Agrupación instalada inconsistente")
+        if (
+            exported["files"][0]["categories"]["ERROR"]["evidence"][0][
+                "end_line_number"
+            ]
+            != 4
+        ):
+            raise RuntimeError("El wheel no conserva rangos multilínea")
+        if "SYNTHETIC_PRIVATE" in pipeline_json.read_text() + pipeline_csv.read_text():
+            raise RuntimeError("La agrupación instalada expone secretos")
+        with pipeline_csv.open(encoding="utf-8", newline="") as stream:
+            group_rows = [
+                row for row in csv.DictReader(stream) if row["record_type"] == "group"
+            ]
+        if len(group_rows) != 1 or group_rows[0]["events"] != "2":
+            raise RuntimeError("CSV instalado no coincide con grupos JSON")
         subprocess.run(
             [str(python), "-m", "pip", "check"], cwd=root, check=True, timeout=30
         )
     print(
-        "Wheel instalado: CLI, diagnósticos, incremental v2, reportes y dependencias OK"
+        "Wheel instalado: CLI, incremental v2, multilínea, fechas, grupos y reportes OK"
     )
 
 

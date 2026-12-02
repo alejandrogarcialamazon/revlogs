@@ -4,11 +4,13 @@ import codecs
 import hashlib
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+from .events import Event, iter_events
+from .grouping import GroupCollector
 from .incremental import Checkpoints
 from .input_formats import InputFormatError, ReadOptions
 from .limits import ResourceLimitError, ScanBudget, ScanLimits
@@ -23,11 +25,12 @@ from .matching import (
     PatternMatcher,
     SearchError,
 )
-from .models import DiscoveryStats, Evidence, FileResult, Issue, ScanResult
+from .models import DiscoveryStats, Evidence, FileResult, Issue, ScanResult, Severity
 from .parsers import LogParser, ParseError
 from .reader import discover_sources, read_lines
 from .redaction import Redactor
 from .safe_io import LogSource
+from .time_filter import DEFAULT_TIMESTAMP_FIELDS, TimeFilter
 
 LOGGER = logging.getLogger(__name__)
 
@@ -58,25 +61,75 @@ class LogAnalyzer:
         redact: bool = False,
         redact_literals: Sequence[str] = (),
         checkpoints: Checkpoints | None = None,
+        multiline: str = "none",
+        max_event_lines: int = 200,
+        max_event_chars: int = 1024 * 1024,
+        since: str | None = None,
+        until: str | None = None,
+        timezone: str = "UTC",
+        undated: str = "error",
+        timestamp_fields: Sequence[str] = DEFAULT_TIMESTAMP_FIELDS,
+        syslog_year: int | None = None,
+        group_similar: bool = False,
+        max_groups: int = 1000,
+        max_group_examples: int = 3,
     ) -> None:
         if max_details < 0 or max_excerpt_chars < 1:
             raise ValueError("Límites de evidencias inválidos")
-        self.checkpoint_signature = hashlib.sha256(
-            json.dumps(
+        if (
+            multiline not in {"none", "auto"}
+            or not 1 <= max_event_lines <= 10000
+            or not 1 <= max_event_chars <= 16 * 1024 * 1024
+        ):
+            raise ValueError(
+                "Multilínea: modo inválido, líneas 1–10000 y caracteres 1–16777216"
+            )
+        if multiline != "none" and (format == "json" or checkpoints is not None):
+            raise ValueError("Multilínea no se combina con --format json ni --state")
+        if not 1 <= max_groups <= 10000 or not 0 <= max_group_examples <= 10:
+            raise ValueError("Grupos: máximo 1–10000; ejemplos 0–10")
+        self.multiline = multiline
+        self.max_event_lines = max_event_lines
+        self.max_event_chars = max_event_chars
+        self.time_filter = TimeFilter(
+            since=since,
+            until=until,
+            timezone_name=timezone,
+            undated=undated,
+            timestamp_fields=tuple(timestamp_fields),
+            syslog_year=syslog_year,
+        )
+        self.group_similar = group_similar
+        self.max_groups = max_groups
+        self.max_group_examples = max_group_examples
+        signature_parts: list[object] = [
+            list(error_patterns),
+            list(warning_patterns),
+            list(error_literals),
+            list(warning_literals),
+            format,
+            list(level_fields),
+            numeric_levels,
+            repr(read_options or ReadOptions()),
+            redact,
+            list(redact_literals),
+        ]
+        # Mantiene los checkpoints 1.2.0 cuando no se activan opciones nuevas.
+        if multiline != "none" or self.time_filter.enabled or group_similar:
+            signature_parts.append(
                 [
-                    list(error_patterns),
-                    list(warning_patterns),
-                    list(error_literals),
-                    list(warning_literals),
-                    format,
-                    list(level_fields),
-                    numeric_levels,
-                    repr(read_options or ReadOptions()),
-                    redact,
-                    list(redact_literals),
-                ],
-                sort_keys=True,
-            ).encode()
+                    multiline,
+                    max_event_lines,
+                    max_event_chars,
+                    self.time_filter.metadata(),
+                    list(timestamp_fields),
+                    group_similar,
+                    max_groups,
+                    max_group_examples,
+                ]
+            )
+        self.checkpoint_signature = hashlib.sha256(
+            json.dumps(signature_parts, sort_keys=True).encode()
         ).hexdigest()
         self.redactor = Redactor(redact, redact_literals)
         self.checkpoints = checkpoints
@@ -94,6 +147,120 @@ class LogAnalyzer:
         self.max_excerpt_chars = max_excerpt_chars
         self.limits = limits or ScanLimits()
 
+    def _analyze_event(
+        self,
+        event: Event,
+        file: FileResult,
+        result: ScanResult,
+        budget: ScanBudget,
+        counter: Counter,
+        grouper: GroupCollector | None,
+    ) -> None:
+        file.events_read += 1
+        text = event.text
+        if self.multiline != "none" and self.parser.mode_for(event.head) != "text":
+            text = event.head
+        try:
+            parsed = self.parser.parse(text, counter)
+        except ParseError as exc:
+            file.parse_errors += 1
+            result.add_issue(
+                Issue(
+                    file.path, f"Línea {event.line_number}: {exc}", code="parse_error"
+                ),
+                self.limits.max_issues,
+            )
+            return
+        inferred = False
+        if (
+            self.multiline != "none"
+            and parsed.format == "text"
+            and event.traceback
+            and not parsed.counts.get(Severity.ERROR)
+        ):
+            parsed = replace(parsed, counts={**parsed.counts, Severity.ERROR: 1})
+            inferred = True
+        extent = event.end_line_number - event.line_number + 1
+        file.structured_lines += extent * int(parsed.format != "text")
+        file.text_lines += extent * int(parsed.format == "text")
+        timestamp = None
+        if self.time_filter.enabled or self.group_similar:
+            try:
+                timestamp = self.time_filter.extract(event.head, parsed)
+            except ValueError as exc:
+                file.events_invalid_time += 1
+                result.add_issue(
+                    Issue(
+                        file.path,
+                        f"Línea {event.line_number}: {exc}",
+                        blocking=self.time_filter.enabled,
+                        code="timestamp_error",
+                    ),
+                    self.limits.max_issues,
+                )
+                if self.time_filter.enabled:
+                    file.filter_errors += 1
+                    file.events_filtered += 1
+                    return
+            else:
+                file.events_undated += int(timestamp is None)
+            try:
+                accepted = self.time_filter.accepts(timestamp)
+            except ValueError as exc:
+                file.filter_errors += 1
+                file.events_filtered += 1
+                result.add_issue(
+                    Issue(
+                        file.path,
+                        f"Línea {event.line_number}: {exc}",
+                        code="undated_event",
+                    ),
+                    self.limits.max_issues,
+                )
+                return
+            if not accepted:
+                file.events_filtered += 1
+                return
+        file.events_selected += 1
+        file.inferred_errors += int(inferred)
+        for severity, count in parsed.counts.items():
+            if not count:
+                continue
+            category = file.categories[severity]
+            category.occurrences += count
+            category.events += 1
+            category.matching_lines += 1
+            if len(category.evidence) < self.max_details:
+                if budget.details >= self.limits.max_total_details:
+                    result.details_limited = True
+                    continue
+                safe_line = self.redactor.apply(event.text)
+                excerpt = safe_line[: self.max_excerpt_chars]
+                if len(safe_line) > self.max_excerpt_chars:
+                    excerpt += " … [truncado]"
+                category.evidence.append(
+                    Evidence(
+                        event.line_number,
+                        excerpt,
+                        count,
+                        event.end_line_number,
+                        timestamp.isoformat() if timestamp else None,
+                    )
+                )
+                budget.details += 1
+        if grouper is not None:
+            message = (
+                parsed.record.get("message") if parsed.record is not None else None
+            )
+            grouper.add(
+                file.path,
+                event,
+                parsed.counts,
+                timestamp,
+                self.redactor,
+                message=message if isinstance(message, str) else None,
+            )
+
     def analyze_file(
         self,
         path: Path,
@@ -102,11 +269,24 @@ class LogAnalyzer:
         source: LogSource | None = None,
         budget: ScanBudget | None = None,
         counter: Counter | None = None,
+        grouper: GroupCollector | None = None,
     ) -> FileResult:
+        if grouper is None and self.group_similar:
+            grouper = GroupCollector(
+                result,
+                maximum=self.max_groups,
+                examples=self.max_group_examples,
+                excerpt_chars=self.max_excerpt_chars,
+            )
         if counter is None:
             with self.matcher.session() as active_counter:
                 return self.analyze_file(
-                    path, result, source=source, budget=budget, counter=active_counter
+                    path,
+                    result,
+                    source=source,
+                    budget=budget,
+                    counter=active_counter,
+                    grouper=grouper,
                 )
         file_result = FileResult(path)
         file_result.compression = (
@@ -146,49 +326,37 @@ class LogAnalyzer:
                 if prefix.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
                     raise ValueError("Incremental no admite UTF-16/32")
                 offset, start_line = self.checkpoints.start(source, budget=budget)
-            for number, line, fallback in read_lines(
-                source if source is not None else path,
-                budget=budget,
-                offset=offset,
-                start_line=start_line,
-                complete_lines_only=self.checkpoints is not None,
-                on_raw_line=consume_raw
-                if self.checkpoints is not None and source is not None
-                else None,
-                options=self.read_options,
-                on_decode_issue=on_decode_issue,
-                on_encoding=on_encoding,
+
+            def physical_lines() -> Iterator[tuple[int, str, bool]]:
+                for number, line, fallback in read_lines(
+                    source if source is not None else path,
+                    budget=budget,
+                    offset=offset,
+                    start_line=start_line,
+                    complete_lines_only=self.checkpoints is not None,
+                    on_raw_line=consume_raw
+                    if self.checkpoints is not None and source is not None
+                    else None,
+                    options=self.read_options,
+                    on_decode_issue=on_decode_issue,
+                    on_encoding=on_encoding,
+                ):
+                    file_result.lines_read += 1
+                    file_result.fallback_lines += int(fallback)
+                    yield number, line, fallback
+
+            for event in iter_events(
+                physical_lines(),
+                multiline=self.multiline,
+                max_lines=self.max_event_lines,
+                max_chars=self.max_event_chars,
             ):
-                file_result.lines_read += 1
-                file_result.fallback_lines += int(fallback)
-                try:
-                    parsed = self.parser.parse(line, counter)
-                except ParseError as exc:
-                    file_result.parse_errors += 1
-                    result.add_issue(
-                        Issue(path, f"Línea {number}: {exc}", code="parse_error"),
-                        self.limits.max_issues,
-                    )
-                    continue
-                file_result.structured_lines += int(parsed.format != "text")
-                file_result.text_lines += int(parsed.format == "text")
-                for severity, count in parsed.counts.items():
-                    if not count:
-                        continue
-                    category = file_result.categories[severity]
-                    category.occurrences += count
-                    category.matching_lines += 1
-                    if len(category.evidence) < self.max_details:
-                        if budget.details >= self.limits.max_total_details:
-                            result.details_limited = True
-                            continue
-                        safe_line = self.redactor.apply(line)
-                        excerpt = safe_line[: self.max_excerpt_chars]
-                        if len(safe_line) > self.max_excerpt_chars:
-                            excerpt += " … [truncado]"
-                        category.evidence.append(Evidence(number, excerpt, count))
-                        budget.details += 1
-            file_result.complete = file_result.parse_errors == 0
+                self._analyze_event(
+                    event, file_result, result, budget, counter, grouper
+                )
+            file_result.complete = (
+                file_result.parse_errors == 0 and file_result.filter_errors == 0
+            )
             if (
                 file_result.complete
                 and self.checkpoints is not None
@@ -235,9 +403,31 @@ class LogAnalyzer:
         optional_paths: bool = False,
         strict: bool = False,
     ) -> ScanResult:
+        if self.checkpoints is not None and self.multiline != "none":
+            raise ValueError("Multilínea no se combina con --state")
         if self.checkpoints is not None:
             self.checkpoints.bind(self.checkpoint_signature)
         result = ScanResult(started_at=datetime.now().astimezone(), strict=strict)
+        result.analysis = {
+            "multiline": self.multiline,
+            "group_similar": self.group_similar,
+            "time_filter": self.time_filter.metadata(),
+            "time_evaluated": self.time_filter.enabled or self.group_similar,
+            "max_event_lines": self.max_event_lines,
+            "max_event_chars": self.max_event_chars,
+            "max_groups": self.max_groups,
+            "max_group_examples": self.max_group_examples,
+        }
+        grouper = (
+            GroupCollector(
+                result,
+                maximum=self.max_groups,
+                examples=self.max_group_examples,
+                excerpt_chars=self.max_excerpt_chars,
+            )
+            if self.group_similar
+            else None
+        )
         stats = DiscoveryStats()
         budget = ScanBudget(self.limits)
 
@@ -270,6 +460,7 @@ class LogAnalyzer:
                             source=source,
                             budget=budget,
                             counter=active_counter,
+                            grouper=grouper,
                         )
                     )
                     if budget.stopped:

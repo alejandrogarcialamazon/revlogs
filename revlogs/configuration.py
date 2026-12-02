@@ -10,8 +10,16 @@ else:
 
 from .limits import ScanLimits
 
-BOOLEANS = {"redact", "recursive", "strict", "include_reports", "verbose"}
+BOOLEANS = {
+    "group_similar",
+    "redact",
+    "recursive",
+    "strict",
+    "include_reports",
+    "verbose",
+}
 LISTS = {
+    "timestamp_field",
     "redact_literal",
     "include",
     "exclude",
@@ -23,12 +31,22 @@ LISTS = {
     "paths",
 }
 INTEGERS = {
+    "max_event_lines",
+    "max_event_chars",
+    "max_groups",
+    "max_group_examples",
+    "syslog_year",
     *ScanLimits.__dataclass_fields__,
     "max_details",
     "max_excerpt_chars",
     "regex_memory_mib",
 }
 STRINGS = {
+    "multiline",
+    "since",
+    "until",
+    "timezone",
+    "undated",
     "state",
     "report_format",
     "json_output",
@@ -42,6 +60,8 @@ STRINGS = {
     "fail_on",
 }
 CHOICES = {
+    "multiline": {"none", "auto"},
+    "undated": {"include", "exclude", "error"},
     "report_format": {"markdown", "json", "csv"},
     "format": {"text", "auto", "json", "syslog"},
     "numeric_levels": {"python", "syslog"},
@@ -81,7 +101,15 @@ def load_config(path: Path) -> dict[str, object]:
             )
         elif key in INTEGERS:
             valid = type(value) is int and value >= (
-                0 if key in {"max_depth", "max_total_details", "max_details"} else 1
+                0
+                if key
+                in {
+                    "max_depth",
+                    "max_total_details",
+                    "max_details",
+                    "max_group_examples",
+                }
+                else 1
             )
         elif key == "regex_timeout":
             valid = type(value) in {int, float} and 0 < value <= 60

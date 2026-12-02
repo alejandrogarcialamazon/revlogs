@@ -20,6 +20,8 @@ class Evidence:
     line_number: int
     text: str
     occurrences: int
+    end_line_number: int | None = None
+    timestamp: str | None = None
 
 
 @dataclass
@@ -27,6 +29,7 @@ class CategoryResult:
     occurrences: int = 0
     matching_lines: int = 0
     evidence: list[Evidence] = field(default_factory=list)
+    events: int = 0
 
 
 @dataclass
@@ -45,6 +48,14 @@ class FileResult:
         default_factory=lambda: {severity: CategoryResult() for severity in Severity}
     )
 
+    events_read: int = 0
+    events_selected: int = 0
+    events_filtered: int = 0
+    events_undated: int = 0
+    events_invalid_time: int = 0
+    filter_errors: int = 0
+    inferred_errors: int = 0
+
 
 @dataclass(frozen=True)
 class Issue:
@@ -60,6 +71,26 @@ class DiscoveryStats:
     skipped: int = 0
 
 
+@dataclass(frozen=True)
+class GroupExample:
+    path: Path
+    line_number: int
+    end_line_number: int
+    text: str
+
+
+@dataclass
+class EventGroup:
+    group_id: str
+    severity: Severity
+    pattern: str
+    events: int = 0
+    occurrences: int = 0
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    examples: list[GroupExample] = field(default_factory=list)
+
+
 @dataclass
 class ScanResult:
     started_at: datetime
@@ -71,6 +102,9 @@ class ScanResult:
     issues_omitted: int = 0
     omitted_blocking: bool = False
     details_limited: bool = False
+    analysis: dict[str, object] = field(default_factory=dict)
+    groups: list[EventGroup] = field(default_factory=list)
+    ungrouped_events: int = 0
 
     def add_issue(self, issue: Issue, maximum: int = 1000) -> None:
         if len(self.issues) < maximum:

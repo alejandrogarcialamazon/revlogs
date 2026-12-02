@@ -17,6 +17,7 @@ class ParseError(ValueError):
 class ParsedLine:
     counts: Counts
     format: str
+    record: dict[str, object] | None = None
 
 
 def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -114,19 +115,24 @@ class LogParser:
         self.level_fields = tuple(level_fields)
         self.numeric_levels = numeric_levels
 
-    def parse(self, line: str, counter: Counter) -> ParsedLine:
-        mode = self.format
+    def mode_for(self, line: str) -> str:
+        if self.format != "auto":
+            return self.format
         text = line.lstrip()
-        if mode == "auto":
-            mode = (
-                "json"
-                if text.startswith("{")
-                else "syslog"
-                if re.match(r"^<\d", text)
-                else "text"
-            )
+        return (
+            "json"
+            if text.startswith("{")
+            else "syslog"
+            if re.match(r"^<[0-9]", text)
+            else "text"
+        )
+
+    def parse(self, line: str, counter: Counter) -> ParsedLine:
+        mode = self.mode_for(line)
+        text = line.lstrip()
         if mode == "text":
             return ParsedLine(counter(line), "text")
+        record = None
         severity: Severity | None
         if mode == "json":
             try:
@@ -151,4 +157,4 @@ class LogParser:
             if match is None or int(match[1]) > 191 or not match[2].strip():
                 raise ParseError("Syslog requiere PRI entre 0 y 191 y contenido")
             severity = _level(int(match[1]) % 8, "syslog")
-        return ParsedLine({severity: 1} if severity is not None else {}, mode)
+        return ParsedLine({severity: 1} if severity is not None else {}, mode, record)

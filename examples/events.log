@@ -1,0 +1,10 @@
+2026-12-01T10:00:00Z ERROR request_id=alpha token=synthetic-only database unavailable
+Traceback (most recent call last):
+  File "synthetic.py", line 1
+ValueError: synthetic database failure
+2026-12-01T10:05:00Z ERROR request_id=beta token=synthetic-other database unavailable
+Traceback (most recent call last):
+  File "synthetic.py", line 1
+ValueError: synthetic database failure
+2026-12-02T00:00:00Z ERROR synthetic event outside the window
+2026-12-01T11:00:00Z WARNING synthetic retry

@@ -1,6 +1,6 @@
-# Guía consolidada de revlogs 1.2.0
+# Guía consolidada de revlogs 1.3.0
 
-Esta guía describe el comportamiento vigente de las mejoras 1–17. Los documentos
+Esta guía describe el comportamiento vigente de las mejoras 1–20. Los documentos
 MEJORA-NN registran decisiones históricas; ante diferencias de versión, usar esta
 guía y las notas de migración. Linux y Python >=3.10; sin dependencias de ejecución.
 
@@ -68,7 +68,7 @@ instantánea; para auditorías reproducibles, analizar copias estables.
 - --format auto: combina las detecciones anteriores.
 
 JSON/syslog cuentan una vez por evento y no buscan palabras de error en mensajes
-INFO. No agrupa trazas multilínea. --level-field modifica campos JSON;
+INFO. Con --multiline none cada línea es un evento. El modo auto puede agrupar trazas, como se describe debajo. --level-field modifica campos JSON;
 --numeric-levels python|syslog elige la convención numérica.
 --error-pattern/--warning-pattern agregan regex; --error-literal/--warning-literal
 agregan texto fijo. Patrones/literales solo se aplican a text/auto. Las regex
@@ -97,6 +97,112 @@ desconocidos: revisar el contenido antes de compartir un reporte.
 Por defecto: 50 evidencias por archivo/categoría y 1000 caracteres por evidencia.
 --max-details 0 conserva solo métricas. Los totales incluyen todas las líneas
 analizadas, aunque se omitan muestras por límites.
+
+## Eventos multilínea
+
+```bash
+python3 -m revlogs examples/events.log --multiline auto --redact -o trazas.md
+python3 -m revlogs --config examples/events.toml --json-output eventos.json -o eventos.md
+```
+
+--multiline none es el predeterminado y conserva el conteo anterior. auto une
+continuaciones indentadas, trazas Python (incluidas Exception/ValueError) y Java
+(at/Caused by/Suppressed). Una nueva cabecera con fecha ISO, nivel, PRI o JSON
+marca otro evento. El modo es heurístico: validar ejemplos del servicio antes de
+usarlo. No reconstruye JSON de varias líneas; JSONL sigue siendo un objeto por línea.
+Syslog conserva la clasificación de su cabecera y no reclasifica su contexto INFO.
+
+Líneas físicas leídas y eventos lógicos son métricas distintas. occurrences sigue
+contando coincidencias; events cuenta una vez por evento/categoría. Si una traza
+reconocida de texto no contiene una coincidencia ERROR, se infiere un error y se
+incrementa inferred_errors. Así se distinguen detecciones inferidas de palabras
+literales. Un evento puede aportar ERROR y WARNING y varias ocurrencias.
+
+La evidencia lleva line_number/end_line_number y conserva el texto con saltos.
+Se redacta antes de truncar. Markdown representa saltos con separadores HTML seguros;
+JSON/CSV preservan el contenido y el rango. max_details limita eventos, no líneas
+internas. Los campos históricos matching_lines/omitted_lines cuentan eventos de
+origen/sin evidencia al usar auto; no miden la longitud física de una traza.
+
+--max-event-lines (200) y --max-event-chars (1048576) acotan el buffer de auto.
+Máximos admitidos: 10000 líneas y 16777216 caracteres. Exceder un límite devuelve
+2 y marca el archivo parcial sin clasificar el evento incompleto. Solo se anticipa
+una línea. Siguen vigentes los límites físicos de bytes/línea/archivo/globales.
+
+auto no se combina con --state ni con --format json; --format auto sí admite JSONL
+junto con texto. Esta versión no persiste una traza pendiente entre ejecuciones.
+EOF cierra el evento final: analizar archivos estables para evitar cortar una traza
+que todavía se está escribiendo. No es un monitor continuo ni una instantánea.
+
+## Filtros por fecha y hora
+
+```bash
+python3 -m revlogs /ruta/app.log --since '2026-12-01T00:00:00Z' \
+  --until '2026-12-02T00:00:00Z' --timezone America/Argentina/Buenos_Aires -o dia.md
+python3 -m revlogs /ruta/syslog --since 2026-12-01 --syslog-year 2026 -o syslog.md
+```
+
+El intervalo es [since, until): inicio incluido, final excluido. Se puede indicar
+solo uno. Se aceptan fechas YYYY-MM-DD y fechas ISO8601 con segundos, fracción de
+hasta seis dígitos y offset opcional Z/±HH:MM. Una fecha sin hora significa medianoche.
+Los valores sin offset usan --timezone (UTC por defecto); las comparaciones y
+fechas reportadas se normalizan a UTC. Fechas DST ambiguas/inexistentes requieren
+un offset explícito. No se interpretan épocas numéricas ni expresiones relativas.
+
+Texto requiere fecha ISO al principio de la cabecera; syslog admite fecha ISO tras
+PRI/versión. El formato tradicional de mes/día/hora necesita --syslog-year explícito,
+sin inferir año actual. JSON busca timestamp/@timestamp/time/ts; --timestamp-field
+reemplaza la lista y permite rutas anidadas. Campos presentes deben ser cadenas ISO
+válidas y concordar; no se ignoran campos contradictorios o null.
+
+Con filtro, eventos sin fecha producen error por defecto (--undated error).
+--undated include o exclude cambia esa decisión. Una fecha presente pero inválida
+siempre es bloqueante con filtro. Sin ventana, solo se extraen fechas al agrupar:
+las inválidas generan avisos y se conserva la clasificación; --strict los vuelve
+bloqueantes. La política se aplica a todos los eventos, también INFO.
+
+Se usa la fecha de la primera línea, nunca una fecha incidental de la traza.
+No se asume que el archivo esté ordenado: llegar a until no detiene la lectura.
+Las métricas events_read/selected/filtered/undated/invalid_time hacen visibles las
+exclusiones. Los errores de parseo/fecha siguen informándose; no se usa el filtro
+para ocultar entradas inválidas. El resultado puede quedar vacío y ser correcto
+si había archivos legibles, sin errores y todos sus eventos se excluyeron.
+
+## Agrupación de eventos similares
+
+```bash
+python3 -m revlogs --config examples/events.toml --group-similar -o grupos.md
+```
+
+La agrupación es optativa e independiente de multilínea. Se ejecuta después de
+filtrar fechas y de redactar el contenido. Agrupa por severidad y texto normalizado;
+en JSON usa message si es cadena. Normaliza ISO/UUID/hexadecimales, etiquetas de
+identificador frecuentes y números de seis o más dígitos. Conserva códigos pequeños,
+como 404/500, y diferencias de texto/caso. Es similitud heurística, no causa raíz ni
+un incidente único certificado. Distintos servicios pueden tener el mismo patrón.
+
+Muestra frecuencia de eventos, ocurrencias, primera/última fecha válida y ejemplos
+con origen/rango. Fechas extremas son mínimo y máximo UTC, aun en entradas fuera
+de orden; son null si no hay fecha válida. Ordena por eventos y ocurrencias de
+mayor a menor, con identificador como desempate. No genera histórico entre scans.
+La clave usa el texto normalizado completo; el patrón visible se limita a 512
+caracteres para evitar falsos merges por truncamiento.
+
+--max-groups predeterminado 1000 (1–10000). --max-group-examples predeterminado 3
+(0–10), hasta min(max_excerpt_chars,4096) caracteres por ejemplo, tras redacción.
+Si se llena el máximo de grupos, los conocidos siguen acumulando y los nuevos se
+cuentan en ungrouped_events sin conservar sus textos. Ese contador mide pares
+evento/categoría; no se altera el total ERROR/WARNING. No es un fallo operativo.
+--max-details 0 solo desactiva evidencias ordinarias: al activar grupos se siguen
+mostrando patrones y sus ejemplos, que se controlan por separado. Para métricas
+sin texto, mantener agrupación desactivada y usar --max-details 0.
+
+JSON conserva esquema 1 con campos adicionales: summary de eventos/inferencias,
+metadata.analysis, métricas por archivo, evidencia con rango/fecha y groups con
+frecuencia/extremos/ejemplos. CSV conserva columnas anteriores y agrega events,
+end_line_number, timestamp, group_id, first_seen y last_seen al final; incorpora
+group/group_example. Los consumidores deben tolerar campos y tipos de fila nuevos.
+Las marcas de reporte se conservan para que no se vuelvan a analizar como logs.
 
 ## Checkpoints v2 y administración
 
@@ -127,9 +233,11 @@ prefijo está sujeto a --max-file-bytes. El costo de E/S crece con el tamaño pr
 aunque el parseo se limita al delta. Los límites incluyen también esas lecturas.
 
 Solo admite archivos sin comprimir UTF-8/latin-1/ASCII; gzip y UTF-16/32 quedan
-para análisis completo. Cambiar reglas, formato, encoding o redacción requiere
+para análisis completo. Cambiar reglas, formato, encoding, redacción o activar/modificar ventanas y agrupación requiere
 otro estado o un reset explícito. Cada reporte contiene el delta de esa ejecución,
-no un acumulado histórico.
+no un acumulado histórico. Sin activar funciones nuevas, el estado v2 de 1.2.0
+permanece compatible. Multilínea auto no admite --state; filtros y grupos sí,
+siempre sobre el delta y con la firma correspondiente a sus opciones activas.
 
 show devuelve versión, cantidad de archivos, rutas y posiciones; no expone hashes,
 firma ni contenido. prune elimina checkpoints de rutas desaparecidas, archivos
@@ -203,3 +311,18 @@ compileall aprobados. Construcción wheel/sdist e instalación en venv fuera del
 fuente comprobadas, incluyendo versión/metadatos, diagnósticos sin secretos,
 checkpoints v2, ausencia de relecturas clasificadas y reset. SHA256SUMS generado
 y verificado. La CI del repositorio valida adicionalmente Python 3.10–3.14.
+
+## Validación de la entrega 18/19/20 — 01/12/2026
+
+236 pruebas aprobadas en Python 3.14.4 local y Python 3.10.12 del host de pruebas.
+Se mantienen las 195 pruebas de la entrega anterior y se agregan 41 regresiones
+para eventos, fechas, grupos y CLI. Ruff check/format, mypy estricto y compileall
+aprobados. Se comprobó con un estado real generado por 1.2.0 que 1.3.0 no vuelve a
+contar eventos si no se activan opciones nuevas. El ejemplo events.toml produce
+cuatro eventos leídos, tres seleccionados, dos errores, un warning y dos grupos.
+
+La verificación del wheel instalado fuera del fuente cubre además la combinación
+multilínea + ventana + grupos + redacción y la coherencia JSON/CSV, junto con los
+smoke tests anteriores de gzip, encodings, regex aisladas e incremental v2. Los
+paquetes wheel/sdist se acompañan de SHA256SUMS generado y verificado; la CI del
+repositorio comprueba Python 3.10–3.14 y calidad.
