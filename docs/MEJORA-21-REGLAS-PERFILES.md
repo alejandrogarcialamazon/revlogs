@@ -55,3 +55,7 @@ temporal, formatos estructurados, precedencia CLI/TOML y firma incremental.
 Validación local: 259 pruebas, Ruff, mypy y compileall correctos. El host habitual
 no estuvo accesible (sin ruta); ver el alcance de la comprobación de distribución
 y matriz CI en la guía consolidada.
+
+Compatibilidad de validación: los flags globales anidados, advertidos por Python
+3.10 y rechazados por versiones posteriores, se rechazan en toda la matriz.
+Se exige usar flags locales para conservar una semántica uniforme.

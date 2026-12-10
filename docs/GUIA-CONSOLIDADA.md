@@ -473,3 +473,8 @@ El host habitual de pruebas no estuvo accesible durante esta entrega (sin ruta);
 no se acredita una nueva ejecución allí. Las pruebas remotas de versiones previas
 conservan sus fechas originales. La CI valida calidad y Python 3.10–3.14 para el
 commit publicado; sus resultados se consultan en GitHub Actions.
+
+La validación de regex identificadas también rechaza las advertencias de flags
+globales anidados de Python 3.10, que 3.11+ rechaza como sintaxis inválida. Así
+--check-config aplica el mismo criterio en todas las versiones soportadas; usar
+flags locales como (?m:...).

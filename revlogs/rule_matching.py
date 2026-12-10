@@ -2,6 +2,7 @@
 
 import multiprocessing
 import re
+import warnings
 from collections import OrderedDict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -54,15 +55,18 @@ def _worker(
         resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
         compiled = {}
         try:
-            for rule in rules:
-                pattern = re.compile(rule.expression, re.I)
-                if pattern.search("") or (rule.named and pattern.groups):
-                    raise ValueError(
-                        "Regex de regla vacía o con capturas; usar grupos (?:...)"
-                    )
-                compiled[rule.id] = pattern
-            initial = _combined(rules)
-        except (re.error, ValueError, RecursionError, MemoryError):
+            with warnings.catch_warnings():
+                # Python 3.10 advierte sobre flags globales anidados; 3.11+ los rechaza.
+                warnings.simplefilter("error", DeprecationWarning)
+                for rule in rules:
+                    pattern = re.compile(rule.expression, re.I)
+                    if pattern.search("") or (rule.named and pattern.groups):
+                        raise ValueError(
+                            "Regex de regla vacía o con capturas; usar grupos (?:...)"
+                        )
+                    compiled[rule.id] = pattern
+                initial = _combined(rules)
+        except (re.error, ValueError, RecursionError, MemoryError, DeprecationWarning):
             connection.send(
                 (
                     "invalid",
