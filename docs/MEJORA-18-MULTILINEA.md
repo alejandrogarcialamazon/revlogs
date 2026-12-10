@@ -28,3 +28,8 @@ PRI syslog, límites, streaming, rangos y diferencia ocurrencias/eventos/inferen
 
 Validación de entrega: 236 pruebas locales y remotas aprobadas; ver el detalle
 en la guía consolidada y el smoke test de la distribución instalada.
+
+Revalidación del 10/12/2026: implementación 1.3.0 ya publicada, 236 pruebas
+aprobadas desde copia limpia e instalación del wheel original verificada.
+La [guía consolidada](GUIA-CONSOLIDADA.md) registra el alcance, la fecha de cada
+comprobación y un ejemplo combinado de las mejoras 18/19.

@@ -326,3 +326,32 @@ multilínea + ventana + grupos + redacción y la coherencia JSON/CSV, junto con 
 smoke tests anteriores de gzip, encodings, regex aisladas e incremental v2. Los
 paquetes wheel/sdist se acompañan de SHA256SUMS generado y verificado; la CI del
 repositorio comprueba Python 3.10–3.14 y calidad.
+
+## Revalidación de las mejoras 18 y 19 — 10/12/2026
+
+Ambas mejoras ya estaban desarrolladas y publicadas en revlogs 1.3.0 desde el
+01/12/2026, commit 851af5f454a6fc6a048c67a04e71b7cf3be301e6. Esta revisión
+confirma esa implementación y actualiza la documentación; no modifica el código
+ni publica otra versión del paquete.
+
+Verificaciones repetidas desde una copia limpia en Python 3.14.4: las 236 pruebas
+unitarias aprobadas, compileall y validación de examples/events.toml. Se verificó
+SHA256SUMS de los paquetes originales 1.3.0 y se instaló su wheel en un venv nuevo
+fuera del fuente. La prueba de distribución comprobó multilínea, filtros, rangos,
+redacción, coherencia JSON/CSV e incremental, además de las verificaciones previas.
+La ejecución remota de Python 3.10.12 documentada arriba corresponde al 01/12;
+no se presenta como una nueva ejecución del 10/12.
+
+### Ejemplo específico de multilínea y ventana temporal
+
+```bash
+python3 -m revlogs examples/events.log --multiline auto \
+  --since '2026-12-01T00:00:00Z' --until '2026-12-02T00:00:00Z' \
+  --timezone UTC --undated error --redact -o reports/eventos-filtrados.md
+```
+
+Las fechas corresponden al fixture sintético, no a logs operativos actuales.
+Resultado comprobado: cuatro eventos leídos, tres seleccionados, uno excluido,
+dos errores y un warning. Las evidencias ERROR abarcan líneas 1–4 y 5–8. La
+agrupación no se activa en este comando. El intervalo incluye since y excluye
+until; --multiline auto sigue siendo incompatible con --state y --format json.
