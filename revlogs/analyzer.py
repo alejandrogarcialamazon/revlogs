@@ -5,7 +5,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Iterator, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -29,6 +29,8 @@ from .models import DiscoveryStats, Evidence, FileResult, Issue, ScanResult, Sev
 from .parsers import LogParser, ParseError
 from .reader import discover_sources, read_lines
 from .redaction import Redactor
+from .rule_matching import RuleCounter, RuleHit, RuleMatcher
+from .rules import RuleSpec, resolve_rules
 from .safe_io import LogSource
 from .time_filter import DEFAULT_TIMESTAMP_FIELDS, TimeFilter
 
@@ -45,8 +47,8 @@ class LogAnalyzer:
     def __init__(
         self,
         *,
-        error_patterns: Sequence[str] = DEFAULT_ERROR_PATTERNS,
-        warning_patterns: Sequence[str] = DEFAULT_WARNING_PATTERNS,
+        error_patterns: Sequence[str] | None = None,
+        warning_patterns: Sequence[str] | None = None,
         max_details: int = 50,
         max_excerpt_chars: int = 1000,
         limits: ScanLimits | None = None,
@@ -73,7 +75,31 @@ class LogAnalyzer:
         group_similar: bool = False,
         max_groups: int = 1000,
         max_group_examples: int = 3,
+        profiles: Sequence[str] = (),
+        rules: Sequence[RuleSpec] = (),
+        disabled_rules: Sequence[str] = (),
+        default_rules: bool = True,
     ) -> None:
+        error_patterns = (
+            tuple(error_patterns)
+            if error_patterns is not None
+            else (DEFAULT_ERROR_PATTERNS if default_rules else ())
+        )
+        warning_patterns = (
+            tuple(warning_patterns)
+            if warning_patterns is not None
+            else (DEFAULT_WARNING_PATTERNS if default_rules else ())
+        )
+        selected_rules = resolve_rules(profiles, rules)
+        rule_mode = bool(selected_rules or disabled_rules or not default_rules)
+        if rule_mode and format in {"json", "syslog"}:
+            raise ValueError(
+                "Reglas y perfiles textuales requieren --format text o auto"
+            )
+        self.profiles = tuple(dict.fromkeys(profiles))
+        self.default_rules = default_rules
+        self.disabled_rules = tuple(sorted(set(disabled_rules)))
+        self.rule_matcher: RuleMatcher | None = None
         if max_details < 0 or max_excerpt_chars < 1:
             raise ValueError("Límites de evidencias inválidos")
         if (
@@ -128,6 +154,14 @@ class LogAnalyzer:
                     max_group_examples,
                 ]
             )
+        if rule_mode:
+            signature_parts.append(
+                {
+                    "rules": [asdict(rule) for rule in selected_rules],
+                    "disabled": self.disabled_rules,
+                    "default_rules": default_rules,
+                }
+            )
         self.checkpoint_signature = hashlib.sha256(
             json.dumps(signature_parts, sort_keys=True).encode()
         ).hexdigest()
@@ -135,17 +169,55 @@ class LogAnalyzer:
         self.checkpoints = checkpoints
         self.parser = LogParser(format, level_fields, numeric_levels)
         self.read_options = read_options or ReadOptions()
-        self.matcher = PatternMatcher(
-            error_patterns,
-            warning_patterns,
-            error_literals=error_literals,
-            warning_literals=warning_literals,
-            timeout=regex_timeout,
-            memory_mib=regex_memory_mib,
-        )
+        self.matcher: PatternMatcher | RuleMatcher
+        if rule_mode:
+            self.rule_matcher = RuleMatcher(
+                error_patterns,
+                warning_patterns,
+                error_literals=error_literals,
+                warning_literals=warning_literals,
+                rules=selected_rules,
+                disabled=self.disabled_rules,
+                timeout=regex_timeout,
+                memory_mib=regex_memory_mib,
+            )
+            self.matcher = self.rule_matcher
+        else:
+            self.matcher = PatternMatcher(
+                error_patterns,
+                warning_patterns,
+                error_literals=error_literals,
+                warning_literals=warning_literals,
+                timeout=regex_timeout,
+                memory_mib=regex_memory_mib,
+            )
         self.max_details = max_details
         self.max_excerpt_chars = max_excerpt_chars
         self.limits = limits or ScanLimits()
+
+    def rule_catalogue(self) -> list[dict[str, object]]:
+        return (
+            [
+                {
+                    "id": rule.id,
+                    "severity": rule.severity.value,
+                    "source": rule.source,
+                    "enabled": rule.enabled,
+                }
+                for rule in self.rule_matcher.catalogue
+            ]
+            if self.rule_matcher
+            else []
+        )
+
+    def _prepare_rule_stats(self, result: ScanResult) -> None:
+        if self.rule_matcher is not None and not result.rule_stats:
+            result.rule_stats = {
+                rule.id: replace(
+                    rule, description=self.redactor.apply(rule.description)
+                )
+                for rule in self.rule_matcher.catalogue
+            }
 
     def _analyze_event(
         self,
@@ -156,6 +228,9 @@ class LogAnalyzer:
         counter: Counter,
         grouper: GroupCollector | None,
     ) -> None:
+        self._prepare_rule_stats(result)
+        if isinstance(counter, RuleCounter):
+            counter.reset()
         file.events_read += 1
         text = event.text
         if self.multiline != "none" and self.parser.mode_for(event.head) != "text":
@@ -171,6 +246,13 @@ class LogAnalyzer:
                 self.limits.max_issues,
             )
             return
+        hits = list(counter.last_hits) if isinstance(counter, RuleCounter) else []
+        if self.rule_matcher is not None and parsed.format != "text":
+            hits = [
+                RuleHit("revlogs.structured_" + severity.value.lower(), count)
+                for severity, count in parsed.counts.items()
+                if count
+            ]
         inferred = False
         if (
             self.multiline != "none"
@@ -180,6 +262,8 @@ class LogAnalyzer:
         ):
             parsed = replace(parsed, counts={**parsed.counts, Severity.ERROR: 1})
             inferred = True
+            if self.rule_matcher is not None:
+                hits.append(RuleHit("revlogs.traceback", 1))
         extent = event.end_line_number - event.line_number + 1
         file.structured_lines += extent * int(parsed.format != "text")
         file.text_lines += extent * int(parsed.format == "text")
@@ -221,6 +305,20 @@ class LogAnalyzer:
             if not accepted:
                 file.events_filtered += 1
                 return
+        rule_ids: dict[Severity, tuple[str, ...]] = {
+            severity: tuple(
+                sorted(
+                    hit.id
+                    for hit in hits
+                    if result.rule_stats[hit.id].severity == severity
+                )
+            )
+            for severity in Severity
+        }
+        for hit in hits:
+            stat = result.rule_stats[hit.id]
+            stat.events += 1
+            stat.occurrences += hit.occurrences
         file.events_selected += 1
         file.inferred_errors += int(inferred)
         for severity, count in parsed.counts.items():
@@ -245,6 +343,7 @@ class LogAnalyzer:
                         count,
                         event.end_line_number,
                         timestamp.isoformat() if timestamp else None,
+                        rule_ids[severity],
                     )
                 )
                 budget.details += 1
@@ -259,6 +358,7 @@ class LogAnalyzer:
                 timestamp,
                 self.redactor,
                 message=message if isinstance(message, str) else None,
+                rule_ids=rule_ids,
             )
 
     def analyze_file(
@@ -408,7 +508,11 @@ class LogAnalyzer:
         if self.checkpoints is not None:
             self.checkpoints.bind(self.checkpoint_signature)
         result = ScanResult(started_at=datetime.now().astimezone(), strict=strict)
+        self._prepare_rule_stats(result)
         result.analysis = {
+            "profiles": list(self.profiles),
+            "default_rules": self.default_rules,
+            "rule_catalogue": self.rule_catalogue(),
             "multiline": self.multiline,
             "group_similar": self.group_similar,
             "time_filter": self.time_filter.metadata(),

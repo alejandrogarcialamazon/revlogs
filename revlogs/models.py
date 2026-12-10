@@ -22,6 +22,7 @@ class Evidence:
     occurrences: int
     end_line_number: int | None = None
     timestamp: str | None = None
+    rule_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -77,6 +78,7 @@ class GroupExample:
     line_number: int
     end_line_number: int
     text: str
+    rule_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -89,6 +91,18 @@ class EventGroup:
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     examples: list[GroupExample] = field(default_factory=list)
+    rule_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RuleResult:
+    id: str
+    description: str
+    severity: Severity
+    source: str
+    enabled: bool = True
+    events: int = 0
+    occurrences: int = 0
 
 
 @dataclass
@@ -105,6 +119,7 @@ class ScanResult:
     analysis: dict[str, object] = field(default_factory=dict)
     groups: list[EventGroup] = field(default_factory=list)
     ungrouped_events: int = 0
+    rule_stats: dict[str, RuleResult] = field(default_factory=dict)
 
     def add_issue(self, issue: Issue, maximum: int = 1000) -> None:
         if len(self.issues) < maximum:

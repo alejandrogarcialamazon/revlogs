@@ -31,6 +31,8 @@ def summary(result: ScanResult) -> dict[str, int | bool]:
         "warning_events": sum(
             f.categories[Severity.WARNING].events for f in result.files
         ),
+        "rules": len(result.rule_stats),
+        "matched_rules": sum(rule.events > 0 for rule in result.rule_stats.values()),
         "groups": len(result.groups),
         "ungrouped_events": result.ungrouped_events,
         "errors": result.total(Severity.ERROR),
@@ -82,6 +84,7 @@ def group_record(group: EventGroup) -> dict[str, object]:
         "group_id": group.group_id,
         "severity": group.severity.value,
         "pattern": group.pattern,
+        "rule_ids": group.rule_ids,
         "events": group.events,
         "occurrences": group.occurrences,
         "first_seen": group.first_seen.isoformat() if group.first_seen else None,
@@ -92,6 +95,7 @@ def group_record(group: EventGroup) -> dict[str, object]:
                 "line_number": example.line_number,
                 "end_line_number": example.end_line_number,
                 "text": example.text,
+                "rule_ids": example.rule_ids,
             }
             for example in group.examples
         ],
@@ -134,6 +138,11 @@ class JsonRenderer:
             if index:
                 yield ","
             yield from encoder.iterencode(group_record(group))
+        yield '],"rules":['
+        for index, rule in enumerate(result.rule_stats.values()):
+            if index:
+                yield ","
+            yield from encoder.iterencode(asdict(rule))
         yield "]}\n"
 
 
@@ -162,6 +171,11 @@ CSV_FIELDS = (
     "group_id",
     "first_seen",
     "last_seen",
+    "rule_ids",
+    "rule_id",
+    "description",
+    "source",
+    "enabled",
 )
 
 
@@ -224,12 +238,14 @@ def csv_records(result: ScanResult) -> Iterator[dict[str, object]]:
                     "line_number": evidence.line_number,
                     "end_line_number": evidence.end_line_number or evidence.line_number,
                     "timestamp": evidence.timestamp or "",
+                    "rule_ids": json.dumps(evidence.rule_ids),
                     "occurrences": evidence.occurrences,
                     "text": evidence.text,
                 }
     for group in ranked_groups(result):
         yield {
             "record_type": "group",
+            "rule_ids": json.dumps(group.rule_ids),
             "group_id": group.group_id,
             "severity": group.severity.value,
             "text": group.pattern,
@@ -241,6 +257,7 @@ def csv_records(result: ScanResult) -> Iterator[dict[str, object]]:
         for example in group.examples:
             yield {
                 "record_type": "group_example",
+                "rule_ids": json.dumps(example.rule_ids),
                 "group_id": group.group_id,
                 "severity": group.severity.value,
                 "path": str(example.path),
@@ -248,6 +265,17 @@ def csv_records(result: ScanResult) -> Iterator[dict[str, object]]:
                 "end_line_number": example.end_line_number,
                 "text": example.text,
             }
+    for rule in result.rule_stats.values():
+        yield {
+            "record_type": "rule",
+            "rule_id": rule.id,
+            "description": rule.description,
+            "severity": rule.severity.value,
+            "source": rule.source,
+            "enabled": rule.enabled,
+            "events": rule.events,
+            "occurrences": rule.occurrences,
+        }
     for issue in result.issues:
         yield {
             "record_type": "issue",

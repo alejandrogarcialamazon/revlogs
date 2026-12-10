@@ -37,3 +37,15 @@ fórmulas CSV y coherencia de Markdown/JSON/CSV, incluida distribución instalad
 
 Validación de entrega: 236 pruebas locales y remotas aprobadas; ver el detalle
 en la guía consolidada y el smoke test de la distribución instalada.
+
+## Integración con reglas identificadas — 10/12/2026
+
+En 1.4.0 se revalida la agrupación y se agregan IDs de reglas a grupos y ejemplos.
+El identificador del grupo sigue dependiendo de severidad/texto normalizado, no
+de las reglas que coincidan. Se mantienen límites, redacción previa y conteos;
+las métricas por regla son independientes de la frecuencia de cada grupo. Ver
+[mejora 21](MEJORA-21-REGLAS-PERFILES.md) y guía consolidada.
+
+Revalidación de entrega 1.4.0: la suite local de 259 pruebas incluye los casos
+previos de normalización, límites, redacción y reportes, más la atribución de
+reglas a grupos y ejemplos. El host habitual no fue accesible en esta ejecución.

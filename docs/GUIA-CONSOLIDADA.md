@@ -1,6 +1,6 @@
-# Guía consolidada de revlogs 1.3.0
+# Guía consolidada de revlogs 1.4.0
 
-Esta guía describe el comportamiento vigente de las mejoras 1–20. Los documentos
+Esta guía describe el comportamiento vigente de las mejoras 1–21. Los documentos
 MEJORA-NN registran decisiones históricas; ante diferencias de versión, usar esta
 guía y las notas de migración. Linux y Python >=3.10; sin dependencias de ejecución.
 
@@ -204,6 +204,103 @@ end_line_number, timestamp, group_id, first_seen y last_seen al final; incorpora
 group/group_example. Los consumidores deben tolerar campos y tipos de fila nuevos.
 Las marcas de reporte se conservan para que no se vuelvan a analizar como logs.
 
+## Reglas identificadas y perfiles por servicio
+
+```bash
+python3 -m revlogs --config examples/rules.toml -o reglas.md \
+  --json-output reglas.json --csv-output reglas.csv
+python3 -m revlogs /ruta/auth.log --profile ssh -o ssh.md
+python3 -m revlogs --config examples/rules.toml --show-config
+```
+
+--profile agrega un perfil nginx, ssh o python. Se puede repetir; duplicados se
+ignoran. TOML usa profiles=["ssh"]. La lista de CLI reemplaza la de TOML, conservando
+las reglas propias del archivo. Los perfiles se aplican a todas las entradas de
+texto seleccionadas; no autodetectan el servicio ni prometen clasificar todo su
+formato. Son reglas iniciales que deben comprobarse con ejemplos del servicio.
+
+- nginx: niveles [emerg]/[alert]/[crit]/[error], [warn] y upstream timed out.
+- ssh: Failed password, Invalid user y Connection closed by.
+- python: inicio de Traceback, clases Error/Exception y DeprecationWarning.
+
+Las reglas propias se declaran en tablas raíz [[rules]], junto a [revlogs]:
+
+```toml
+schema_version = 1
+[revlogs]
+profiles = ["ssh"]
+redact = true
+group_similar = true
+
+[[rules]]
+id = "app.database"
+description = "Base de datos no disponible"
+severity = "ERROR"
+kind = "literal"
+pattern = "database unavailable"
+exclude = ["expected maintenance"]
+```
+
+id debe ser ASCII minúsculo: letra inicial y luego letras/dígitos/punto/guion o
+guion bajo; máximo 64 caracteres. Debe ser único entre reglas propias y perfiles;
+revlogs. es un espacio reservado. Los IDs se muestran y deben ser públicos.
+description es obligatoria, hasta 256 caracteres; severity es ERROR o WARNING.
+kind es literal por defecto; regex es explícito. pattern no puede estar vacío y
+admite hasta 4096 caracteres. exclude permite hasta 16 subcadenas no vacías de
+256 caracteres, sin distinción de mayúsculas. Se evalúan sobre el evento completo,
+no sobre la ruta; no son globs ni regex.
+
+Las exclusiones y --disable-rule ID solo afectan a la regla correspondiente.
+TOML usa disabled_rules=["ssh.invalid_user"]. Un ID desconocido se rechaza.
+Los IDs reservados no se desactivan con --disable-rule; para patrones generales
+usar --no-default-rules. Los patrones generales siguen funcionando: un ERROR puede coincidir aunque una
+regla propia lo excluya. Para controlar toda la detección textual con reglas propias,
+usar --no-default-rules o default_rules=false; los patrones/literales explícitos
+se conservan. Debe quedar al menos una entrada de búsqueda activa.
+
+Los totales por categoría se calculan como unión ordenada de los patrones activos:
+coincidencias no superpuestas, sin distinguir mayúsculas. Solapamientos entre reglas
+no se suman al total global. Cada regla conserva además sus coincidencias
+independientes; varias pueden coincidir con un mismo fragmento. Sus métricas no se
+suman para reconstruir totales. Una línea con dos criterios en posiciones distintas
+puede aportar dos ocurrencias, pero sigue siendo un evento por categoría.
+
+Los IDs acompañan cada evidencia, grupo y ejemplo. Agrupar sigue normalizando el
+mismo contenido y no usa los IDs en la clave; se conserva la mejora 20. El catálogo
+muestra descripción, severidad, origen, activa/desactivada y métricas de eventos y
+ocurrencias, calculadas sobre eventos seleccionados después del filtro temporal.
+No dependen de que se guarde evidencia y no acumulan histórico entre scans.
+
+Las regex identificadas y sus combinaciones se ejecutan en un worker Linux con
+memoria limitada y timeout por evento, incluyendo la atribución. No se permiten
+capturas en reglas nuevas; usar (?:...) y flags locales como (?m:...). Las
+coincidencias de longitud cero se ignoran y los patrones que coinciden con texto
+vacío se rechazan. No se interpreta TOML como código. La memoria del cache de
+combinaciones está acotada; se mantienen los límites de lectura y de eventos.
+
+Hay hasta 64 entradas de búsqueda en total, incluyendo patrones/literales de la
+CLI. Las dos entradas predeterminadas también ocupan lugar. Los perfiles pueden
+requerir más de una entrada. Siguen vigentes 64 KiB máximos del TOML y las validaciones
+de esquema. --check-config verifica reglas antes de leer logs. --show-config muestra
+solo IDs, severidad, origen y estado; oculta patrones, exclusiones y descripciones.
+La redacción de reportes también se aplica a las descripciones del catálogo.
+
+Las reglas son textuales: requieren --format text o auto. En auto, JSON/syslog
+conservan la clasificación por nivel y no ejecutan reglas sobre un mensaje INFO.
+Las atribuciones reservadas revlogs.structured_error/warning y revlogs.traceback
+identifican esos casos cuando está activo el motor de reglas identificadas.
+
+JSON esquema 1 agrega rules y rule_ids en evidencia/grupos/ejemplos. CSV agrega filas
+rule y columnas rule_ids/rule_id/description/source/enabled al final, conservando
+el marcador y columnas anteriores. Markdown muestra el catálogo y las reglas
+coincidentes por evidencia/grupo. Consumidores deben aceptar campos y filas nuevos.
+
+Sin perfiles/reglas nuevos ni --no-default-rules se conserva la ruta de búsqueda
+anterior y sus firmas incrementales. Activar o cambiar reglas, desactivaciones,
+perfiles o exclusiones requiere un estado nuevo o reset explícito. Los niveles
+estructurados y las inferencias de trazas son independientes de los defaults
+textuales; --no-default-rules no desactiva esas funciones.
+
 ## Checkpoints v2 y administración
 
 ```bash
@@ -355,3 +452,24 @@ Resultado comprobado: cuatro eventos leídos, tres seleccionados, uno excluido,
 dos errores y un warning. Las evidencias ERROR abarcan líneas 1–4 y 5–8. La
 agrupación no se activa en este comando. El intervalo incluye since y excluye
 until; --multiline auto sigue siendo incompatible con --state y --format json.
+
+## Validación de las mejoras 20/21 — 10/12/2026
+
+Versión 1.4.0. Las 236 pruebas anteriores, incluida la mejora 20, se conservan y
+se agregan 23 pruebas de reglas/perfiles: 259 pruebas locales aprobadas en Python
+3.14.4. Ruff check/format, mypy estricto y compileall aprobados. El ejemplo
+examples/rules.toml produce cinco eventos leídos, tres errores, un warning y tres
+grupos; la regla app.database tiene dos eventos y la exclusión evita clasificar el
+mensaje de mantenimiento. Las métricas por regla conservan la atribución sin sumar
+solapamientos a los totales globales.
+
+Se comprobó que un checkpoint real generado por 1.3.0 se reanuda en 1.4.0 sin
+recontar si no se activan opciones nuevas. La distribución incluye una prueba de
+CLI instalada fuera del fuente con perfil nginx, regla propia, solapamientos,
+redacción, atribución a evidencia/grupos y coherencia JSON/CSV, además de las
+verificaciones anteriores. Wheel/sdist se verifican con SHA256SUMS.
+
+El host habitual de pruebas no estuvo accesible durante esta entrega (sin ruta);
+no se acredita una nueva ejecución allí. Las pruebas remotas de versiones previas
+conservan sus fechas originales. La CI valida calidad y Python 3.10–3.14 para el
+commit publicado; sus resultados se consultan en GitHub Actions.

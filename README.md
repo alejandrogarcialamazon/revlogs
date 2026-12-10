@@ -1,7 +1,7 @@
 # revlogs
 
 Analizador de errores y advertencias para **Linux y Python >=3.10**, sin
-bibliotecas externas de ejecución. Versión **1.3.0**. Lee texto, JSONL y syslog
+bibliotecas externas de ejecución. Versión **1.4.0**. Lee texto, JSONL y syslog
 con PRI; admite gzip y codificaciones UTF-8/latin-1, entre otras. Genera
 reportes Markdown, JSON y CSV sin modificar los logs.
 
@@ -52,6 +52,21 @@ Fechas sin offset usan `--timezone UTC` por defecto. Con filtro, eventos sin fec
 fallan salvo `--undated include|exclude`; fechas inválidas se informan. Multilínea
 requiere archivos estables y no se combina con `--state` ni `--format json`.
 
+## Reglas identificadas y perfiles
+
+```bash
+python3 -m revlogs --config examples/rules.toml -o reglas.md \
+  --json-output reglas.json --csv-output reglas.csv
+python3 -m revlogs /ruta/auth.log --profile ssh -o ssh.md
+```
+
+Los perfiles `nginx`, `ssh` y `python` son explícitos. `[[rules]]` en TOML permite
+agregar identificador, descripción, severidad, patrón y exclusiones. Los reportes
+muestran qué reglas coinciden con cada evidencia y grupo. `--disable-rule ID`
+desactiva una regla; `--no-default-rules` permite clasificar solo con entradas
+propias. Los contadores por regla pueden superponerse; los totales globales no
+suman esas duplicaciones. Ver [mejora 21](docs/MEJORA-21-REGLAS-PERFILES.md).
+
 ## Análisis incremental
 
 ```bash
@@ -84,6 +99,6 @@ python3 -m unittest discover -s tests -v
 
 La CI comprueba Python 3.10–3.14, Ruff, mypy, construcción y CLI instalada en un
 entorno limpio. Cada mejora tiene su documento `docs/MEJORA-NN-*.md`.
-Las mejoras [16](docs/MEJORA-16-CHECKPOINTS.md)–[20](docs/MEJORA-20-AGRUPACION.md)
+Las mejoras [16](docs/MEJORA-16-CHECKPOINTS.md)–[21](docs/MEJORA-21-REGLAS-PERFILES.md)
 se describen junto con los procedimientos vigentes
 en la [guía consolidada](docs/GUIA-CONSOLIDADA.md). Licencia MIT.

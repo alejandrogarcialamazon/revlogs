@@ -1,0 +1,5 @@
+sshd: Failed password for synthetic-user
+sshd: Connection closed by synthetic-client
+application: database unavailable token=synthetic-only request_id=alpha
+application: database unavailable token=synthetic-other request_id=beta
+application: database unavailable expected maintenance

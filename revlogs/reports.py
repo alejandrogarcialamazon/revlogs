@@ -59,6 +59,10 @@ def console_summary(result: ScanResult) -> str:
             f"{item.categories[Severity.WARNING].occurrences:8d}  "
             f"{item.lines_read:6d}  {state:9s}  {str(item.path)!a}"
         )
+    if result.rule_stats:
+        rows.append(
+            f"Reglas identificadas: {len(result.rule_stats)} | Con coincidencias: {sum(rule.events > 0 for rule in result.rule_stats.values())}"
+        )
     if result.groups:
         rows.append("GRUPOS MÁS FRECUENTES (máximo 5)")
         for group in ranked_groups(result)[:5]:
@@ -137,7 +141,13 @@ class MarkdownRenderer:
                     yield (
                         f"- Líneas {evidence.line_number}–{evidence.end_line_number or evidence.line_number} "
                         f"({evidence.occurrences} coincidencias): "
-                        f"{_event_text(evidence.text)}\n"
+                        f"{_event_text(evidence.text)}"
+                        + (
+                            "; reglas: " + _safe(", ".join(evidence.rule_ids))
+                            if evidence.rule_ids
+                            else ""
+                        )
+                        + "\n"
                     )
                 omitted = category.matching_lines - len(category.evidence)
                 if omitted:
@@ -151,9 +161,18 @@ class MarkdownRenderer:
         for group in ranked_groups(result):
             yield f"### {_safe(group.severity.value)} — {group.group_id[:12]}\n\n"
             yield f"Patrón: {_safe(group.pattern)}\n\n"
+            if group.rule_ids:
+                yield f"Reglas coincidentes: {_safe(', '.join(group.rule_ids))}.\n\n"
             yield f"Eventos: {group.events}; ocurrencias: {group.occurrences}; primera aparición: {group.first_seen.isoformat() if group.first_seen else 'sin fecha'}; última: {group.last_seen.isoformat() if group.last_seen else 'sin fecha'}.\n\n"
             for example in group.examples:
                 yield f"- {_safe(str(example.path))}, líneas {example.line_number}–{example.end_line_number}: {_event_text(example.text)}\n"
+            yield "\n"
+        if result.rule_stats:
+            yield "## Reglas identificadas\n\n"
+            yield "Las coincidencias por regla son independientes: pueden superponerse y no se suman para reconstruir los totales globales. Las exclusiones solo afectan la regla correspondiente.\n\n"
+            yield "| ID | Severidad | Origen | Activa | Eventos | Ocurrencias | Descripción |\n| --- | --- | --- | --- | ---: | ---: | --- |\n"
+            for rule in result.rule_stats.values():
+                yield f"| {_safe(rule.id)} | {rule.severity.value} | {_safe(rule.source)} | {rule.enabled} | {rule.events} | {rule.occurrences} | {_safe(rule.description)} |\n"
             yield "\n"
         yield "## Incidencias de lectura y rutas\n\n"
         if not result.issues:

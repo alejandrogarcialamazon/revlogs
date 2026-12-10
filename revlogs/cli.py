@@ -91,6 +91,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-group-examples", type=_nonnegative, default=3)
     parser.add_argument("--config", type=Path, help="Archivo TOML explícito")
     parser.add_argument(
+        "--profile",
+        dest="profiles",
+        action="append",
+        choices=("nginx", "ssh", "python"),
+        default=[],
+    )
+    parser.add_argument(
+        "--disable-rule",
+        dest="disabled_rules",
+        action="append",
+        default=[],
+        metavar="ID",
+    )
+    parser.add_argument(
+        "--default-rules", action=argparse.BooleanOptionalAction, default=True
+    )
+    parser.add_argument(
         "--report-format", choices=("markdown", "json", "csv"), default="markdown"
     )
     parser.add_argument("--json-output", type=Path)
@@ -237,6 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action.default = argparse.SUPPRESS
     explicit = vars(explicit_parser.parse_args(arguments))
     args = argparse.Namespace(**(defaults | configured | explicit))
+    args.rules = getattr(args, "rules", [])
     if args.state_action is not None:
         if args.state is None:
             parser.error("--state-action requiere --state")
@@ -293,8 +311,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.state is not None and args.multiline != "none":
             raise ValueError("Multilínea no se combina con --state")
         analyzer = LogAnalyzer(
-            error_patterns=(*DEFAULT_ERROR_PATTERNS, *args.error_pattern),
-            warning_patterns=(*DEFAULT_WARNING_PATTERNS, *args.warning_pattern),
+            error_patterns=(
+                *(DEFAULT_ERROR_PATTERNS if args.default_rules else ()),
+                *args.error_pattern,
+            ),
+            warning_patterns=(
+                *(DEFAULT_WARNING_PATTERNS if args.default_rules else ()),
+                *args.warning_pattern,
+            ),
+            profiles=args.profiles,
+            rules=getattr(args, "rules", []),
+            disabled_rules=args.disabled_rules,
+            default_rules=args.default_rules,
             multiline=args.multiline,
             max_event_lines=args.max_event_lines,
             max_event_chars=args.max_event_chars,
@@ -370,7 +398,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.show_config:
             print(
                 json.dumps(
-                    effective_configuration(args),
+                    {
+                        **effective_configuration(args),
+                        "rule_catalogue": analyzer.rule_catalogue(),
+                    },
                     ensure_ascii=True,
                     sort_keys=True,
                     indent=2,

@@ -275,11 +275,66 @@ def verify(directory: Path) -> None:
             ]
         if len(group_rows) != 1 or group_rows[0]["events"] != "2":
             raise RuntimeError("CSV instalado no coincide con grupos JSON")
+        identified_log = root / "identified.log"
+        identified_log.write_text(
+            "[error] synthetic nginx\ndatabase unavailable token=SYNTHETIC_PRIVATE request_id=alpha\ndatabase unavailable token=SYNTHETIC_OTHER request_id=beta\n",
+            encoding="utf-8",
+        )
+        rule_config = root / "identified.toml"
+        rule_config.write_text(
+            '[revlogs]\npaths=["identified.log"]\nprofiles=["nginx"]\ngroup_similar=true\nredact=true\nreport_format="json"\noutput="identified.json"\ncsv_output="identified.csv"\n[[rules]]\nid="app.database"\ndescription="Synthetic database unavailable"\nseverity="ERROR"\npattern="database unavailable"\nexclude=["expected maintenance"]\n',
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [str(cli), "--config", str(rule_config)],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        identified = json.loads((root / "identified.json").read_text(encoding="utf-8"))
+        if (
+            identified["metadata"]["summary"]["errors"] != 3
+            or len(identified["groups"]) != 2
+        ):
+            raise RuntimeError("Reglas instaladas duplican totales o alteran grupos")
+        stats = {rule["id"]: rule for rule in identified["rules"]}
+        if stats["app.database"]["events"] != 2 or stats["nginx.error"]["events"] != 1:
+            raise RuntimeError("Atribución instalada inconsistente")
+        if (
+            "app.database"
+            not in identified["files"][0]["categories"]["ERROR"]["evidence"][1][
+                "rule_ids"
+            ]
+        ):
+            raise RuntimeError("El wheel no atribuye reglas a evidencias")
+        with (root / "identified.csv").open(encoding="utf-8", newline="") as stream:
+            rule_rows = [
+                row for row in csv.DictReader(stream) if row["record_type"] == "rule"
+            ]
+        if (
+            next(row["events"] for row in rule_rows if row["rule_id"] == "app.database")
+            != "2"
+        ):
+            raise RuntimeError("CSV de reglas no coincide con JSON")
+        if (
+            "SYNTHETIC_PRIVATE"
+            in (root / "identified.json").read_text()
+            + (root / "identified.csv").read_text()
+        ):
+            raise RuntimeError("Las reglas instaladas exponen secretos")
+        subprocess.run(
+            [str(cli), "--config", str(rule_config), "--check-config"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
         subprocess.run(
             [str(python), "-m", "pip", "check"], cwd=root, check=True, timeout=30
         )
     print(
-        "Wheel instalado: CLI, incremental v2, multilínea, fechas, grupos y reportes OK"
+        "Wheel instalado: CLI, incremental, eventos, fechas, grupos y reglas identificadas OK"
     )
 
 

@@ -55,6 +55,7 @@ class GroupCollector:
         timestamp: datetime | None,
         redactor: Redactor,
         message: str | None = None,
+        rule_ids: dict[Severity, tuple[str, ...]] | None = None,
     ) -> None:
         if not any(counts.values()):
             return
@@ -82,6 +83,8 @@ class GroupCollector:
                 )
                 self.index[group_id] = group
                 self.result.groups.append(group)
+            identifiers = rule_ids.get(severity, ()) if rule_ids is not None else ()
+            group.rule_ids = sorted(set(group.rule_ids).union(identifiers))
             group.events += 1
             group.occurrences += occurrences
             if timestamp is not None:
@@ -98,7 +101,11 @@ class GroupCollector:
                     excerpt += " … [truncado]"
                 group.examples.append(
                     GroupExample(
-                        path, event.line_number, event.end_line_number, excerpt
+                        path,
+                        event.line_number,
+                        event.end_line_number,
+                        excerpt,
+                        identifiers,
                     )
                 )
 

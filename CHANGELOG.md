@@ -1,5 +1,16 @@
 # Cambios
 
+## 1.4.0 — 10/12/2026
+
+- Mejora 21: reglas TOML identificadas con descripción, severidad y exclusiones;
+  perfiles explícitos nginx/ssh/python, desactivación por ID y defaults opcionales.
+- Evaluación aislada con límites de tiempo/memoria, totales por unión de patrones
+  y atribución independiente visible en evidencias, catálogo y grupos.
+- Mejora 20 revalidada e integrada: IDs en grupos/ejemplos sin modificar sus claves.
+- Extensiones aditivas JSON/CSV, diagnósticos sanitizados y guía consolidada 1–21.
+- Sin funciones nuevas se preservan firma incremental y comportamiento previo.
+
+
 ## 1.3.0 — 01/12/2026
 
 - Mejora 18: eventos multilínea Python/Java, rangos, conteos de eventos y errores

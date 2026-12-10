@@ -9,8 +9,10 @@ else:
     from ._vendor import tomli as toml
 
 from .limits import ScanLimits
+from .rules import parse_rules
 
 BOOLEANS = {
+    "default_rules",
     "group_similar",
     "redact",
     "recursive",
@@ -19,6 +21,8 @@ BOOLEANS = {
     "verbose",
 }
 LISTS = {
+    "profiles",
+    "disabled_rules",
     "timestamp_field",
     "redact_literal",
     "include",
@@ -83,7 +87,7 @@ def load_config(path: Path) -> dict[str, object]:
         raise ValueError(
             "TOML inválido; revisar sintaxis y codificación UTF-8"
         ) from exc
-    if not isinstance(raw, dict) or set(raw) - {"schema_version", "revlogs"}:
+    if not isinstance(raw, dict) or set(raw) - {"schema_version", "revlogs", "rules"}:
         raise ValueError("Tablas o claves raíz de configuración desconocidas")
     version = raw.get("schema_version", 1)
     if type(version) is not int or version != 1:
@@ -128,4 +132,5 @@ def load_config(path: Path) -> dict[str, object]:
     for name in ("output", "json_output", "csv_output", "state"):
         if name in result:
             result[name] = (path.parent / Path(settings[name]).expanduser()).absolute()
+    result["rules"] = parse_rules(raw.get("rules", []))
     return result

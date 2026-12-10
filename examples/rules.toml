@@ -1,0 +1,14 @@
+schema_version = 1
+[revlogs]
+paths = ["rules.log"]
+profiles = ["ssh"]
+group_similar = true
+redact = true
+
+[[rules]]
+id = "app.database"
+description = "Base de datos no disponible"
+severity = "ERROR"
+kind = "literal"
+pattern = "database unavailable"
+exclude = ["expected maintenance"]
